@@ -115,11 +115,14 @@ class TestEvalRunnerFilterForDialect:
 
 class TestEvalRunnerRun:
     def _make_engine(self, tmp_path: Path) -> Any:
-        """Build a real QueryEngine backed by an in-memory SQLite DB."""
+        """Build a real QueryEngine backed by an in-memory SQLite DB.
+
+        check_same_thread=False is required because QueryEngine executes in a worker thread.
+        """
         from open_data_agent.db.dialect import SQLiteAdapter
         from open_data_agent.db.query import QueryEngine
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
         conn.execute("INSERT INTO customers VALUES (1, 'Alice')")
         conn.commit()
@@ -140,7 +143,7 @@ class TestEvalRunnerRun:
         from open_data_agent.db.dialect import SQLiteAdapter
         from open_data_agent.db.query import QueryEngine
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         conn.execute("CREATE TABLE empty_table (id INTEGER)")
         conn.commit()
         engine = QueryEngine(SQLiteAdapter(), conn)
@@ -164,7 +167,7 @@ class TestEvalRunnerRun:
         from open_data_agent.db.dialect import SQLiteAdapter
         from open_data_agent.db.query import QueryEngine
 
-        conn = sqlite3.connect(":memory:")
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
         engine = QueryEngine(SQLiteAdapter(), conn)
         adapter = SQLiteAdapter()
 
@@ -258,3 +261,100 @@ class TestEvalRunnerAppendEntry:
         runner.append_entry(p, e2, runner.load(p))
         loaded = runner.load(p)
         assert len(loaded) == 2
+
+
+class TestEvalRunnerHyphenatedDomains:
+    """IDs with hyphens in the domain segment (e.g. order-items-001) must be accepted."""
+
+    def test_hyphenated_domain_id_accepted_by_load(self, tmp_path: Path) -> None:
+        runner = EvalRunner()
+        p = tmp_path / "gq.yaml"
+        entry = {
+            "id": "order-items-001",
+            "question": "q",
+            "sql": "SELECT 1",
+            "dialects": ["sqlite"],
+            "active": True,
+        }
+        runner.append_entry(p, entry, [])
+        loaded = runner.load(p)
+        assert loaded[0]["id"] == "order-items-001"
+
+    def test_hyphenated_domain_append_entry_accepted(self, tmp_path: Path) -> None:
+        runner = EvalRunner()
+        p = tmp_path / "gq.yaml"
+        entry = {
+            "id": "multi-word-domain-001",
+            "question": "q",
+            "sql": "SELECT 1",
+            "dialects": ["sqlite"],
+            "active": True,
+        }
+        # Should not raise ConfigError
+        runner.append_entry(p, entry, [])
+
+    def test_next_id_for_hyphenated_domain(self) -> None:
+        runner = EvalRunner()
+        entries = [{"id": "order-items-001"}, {"id": "order-items-002"}]
+        assert runner.next_id_for_domain(entries, "order-items") == "order-items-003"
+
+    def test_next_id_first_for_hyphenated_domain(self) -> None:
+        runner = EvalRunner()
+        assert runner.next_id_for_domain([], "order-items") == "order-items-001"
+
+
+class TestGoldenQueriesHeaderRoundtrip:
+    """Verify _GOLDEN_QUERIES_HEADER + yaml.dump round-trips correctly through load()."""
+
+    def _make_entry(self, eid: str) -> dict:
+        return {
+            "id": eid,
+            "question": "q",
+            "sql": "SELECT 1",
+            "dialects": ["sqlite"],
+            "active": True,
+        }
+
+    def test_single_entry_roundtrip(self, tmp_path: Path) -> None:
+        runner = EvalRunner()
+        p = tmp_path / "gq.yaml"
+        runner.append_entry(p, self._make_entry("sales-001"), [])
+        loaded = runner.load(p)
+        assert len(loaded) == 1
+        assert loaded[0]["id"] == "sales-001"
+
+    def test_file_starts_with_header_comment(self, tmp_path: Path) -> None:
+        runner = EvalRunner()
+        p = tmp_path / "gq.yaml"
+        runner.append_entry(p, self._make_entry("sales-001"), [])
+        content = p.read_text()
+        assert content.startswith("# golden_queries.yaml")
+
+    def test_empty_list_after_all_removed(self, tmp_path: Path) -> None:
+        """Verify load() handles a file written with an empty entries list gracefully."""
+        import yaml
+
+        from open_data_agent.eval_runner import _GOLDEN_QUERIES_HEADER
+
+        p = tmp_path / "gq.yaml"
+        # Simulate what append_entry would write for an empty list (edge case)
+        p.write_text(
+            _GOLDEN_QUERIES_HEADER + yaml.dump([], default_flow_style=False),
+            encoding="utf-8",
+        )
+        runner = EvalRunner()
+        loaded = runner.load(p)
+        assert loaded == []
+
+    def test_concurrent_append_picks_up_disk_changes(self, tmp_path: Path) -> None:
+        """append_entry re-reads from disk, so a second append sees the first entry."""
+        runner = EvalRunner()
+        p = tmp_path / "gq.yaml"
+        # Simulate two sequential appends where the second caller has a stale `existing=[]`
+        runner.append_entry(p, self._make_entry("sales-001"), [])
+        # Pass stale existing=[] — the re-read-from-disk logic should still pick up sales-001
+        runner.append_entry(p, self._make_entry("sales-002"), [])
+        loaded = runner.load(p)
+        assert len(loaded) == 2
+        ids = {e["id"] for e in loaded}
+        assert ids == {"sales-001", "sales-002"}

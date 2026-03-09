@@ -15,6 +15,7 @@ __all__ = ["memory"]
 
 logger = logging.getLogger("open_data_agent.cli_memory")
 console = Console()
+err_console = Console(stderr=True)
 
 _CATEGORIES = ["query_pattern", "business_context", "correction", "data_quality"]
 
@@ -74,7 +75,7 @@ def memory_add(
         path = mgr.add(title, content, category, tags=tag_list)
         console.print(f"✓ Memory saved to {path}")
     except ConfigError as exc:
-        console.print(f"✗ {exc}", style="red")
+        err_console.print(f"✗ {exc}", style="red")
         raise SystemExit(1) from exc
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.console import Console
@@ -12,7 +13,12 @@ from rich.table import Table
 
 from open_data_agent.config import get_config
 from open_data_agent.db.connection import ConnectionManager
-from open_data_agent.db.dialect import MySQLAdapter, PostgreSQLAdapter, SQLiteAdapter
+from open_data_agent.db.dialect import (
+    DialectAdapter,
+    MySQLAdapter,
+    PostgreSQLAdapter,
+    SQLiteAdapter,
+)
 from open_data_agent.db.schema import SchemaInspector
 from open_data_agent.docs_generator import DocGenerator
 
@@ -25,8 +31,11 @@ err_console = Console(stderr=True)
 _DEFAULT_DOCS_DIR = Path("docs") / "data-catalog"
 
 
-def _get_generator() -> DocGenerator:
-    """Build a DocGenerator from the active connection."""
+def _get_generator() -> tuple[DocGenerator, Any]:
+    """Build a DocGenerator from the active connection.
+
+    Returns (generator, conn). The caller is responsible for closing conn.
+    """
     mgr = ConnectionManager()
     active = mgr.get_active_connection()
     if active is None:
@@ -38,39 +47,59 @@ def _get_generator() -> DocGenerator:
     params = mgr.get_connection(active)
     db_type = params["db_type"]
 
-    if db_type == "sqlite":
-        import sqlite3
+    conn: Any = None
+    adapter: DialectAdapter
+    try:
+        if db_type == "sqlite":
+            import sqlite3
 
-        conn = sqlite3.connect(params["database"])
-        conn.row_factory = sqlite3.Row
-        adapter = SQLiteAdapter()
-    elif db_type == "postgresql":
-        import psycopg  # type: ignore[import-untyped]
+            conn = sqlite3.connect(params["database"], check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            adapter = SQLiteAdapter()
+        elif db_type == "postgresql":
+            import psycopg
 
-        dsn = (
-            f"host={params['host']} port={params['port']} "
-            f"dbname={params['database']} user={params['username']} "
-            f"password={params['password']}"
-        )
-        conn = psycopg.connect(dsn, autocommit=True)  # type: ignore[assignment]
-        adapter = PostgreSQLAdapter()
-    elif db_type == "mysql":
-        import pymysql  # type: ignore[import-untyped]
+            conn = psycopg.connect(
+                host=params["host"],
+                port=int(params["port"]),
+                dbname=params["database"],
+                user=params["username"],
+                password=params["password"],
+                autocommit=True,
+            )
+            adapter = PostgreSQLAdapter()
+        elif db_type == "mysql":
+            import pymysql
 
-        conn = pymysql.connect(  # type: ignore[assignment]
-            host=params["host"],
-            port=int(params["port"]),
-            database=params["database"],
-            user=params["username"],
-            password=params["password"],
-        )
-        adapter = MySQLAdapter()
-    else:
-        err_console.print(f"[red]✗[/red] Unsupported db_type: {db_type}")
-        raise SystemExit(1)
+            conn = pymysql.connect(
+                host=params["host"],
+                port=int(params["port"]),
+                database=params["database"],
+                user=params["username"],
+                password=params["password"],
+            )
+            adapter = MySQLAdapter()
+        else:
+            err_console.print(f"[red]✗[/red] Unsupported db_type: {db_type}")
+            raise SystemExit(1)
+    except SystemExit:
+        if conn is not None:
+            conn.close()
+        raise
+    except Exception:
+        if conn is not None:
+            conn.close()
+        raise
 
-    inspector = SchemaInspector(adapter, conn)
-    return DocGenerator(inspector, db_type=db_type)
+    try:
+        inspector = SchemaInspector(adapter, conn)
+        config = get_config()
+        return DocGenerator(
+            inspector, db_type=db_type, profile_timeout_seconds=config.query_timeout_seconds
+        ), conn
+    except Exception:
+        conn.close()
+        raise
 
 
 @click.group(name="docs")
@@ -90,22 +119,27 @@ def docs_generate(skip_existing: bool, enrich: bool, output_dir: str | None) -> 
     config = get_config()
     out = Path(output_dir) if output_dir else _DEFAULT_DOCS_DIR
 
+    conn = None
     try:
-        gen = _get_generator()
+        gen, conn = _get_generator()
     except SystemExit:
         raise
 
-    with Progress(
-        SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True
-    ) as progress:
-        task = progress.add_task("Generating docs...", total=None)
-        stats = gen.generate(
-            out,
-            skip_existing=skip_existing,
-            enrich=enrich,
-            staleness_days=config.docs_staleness_days,
-        )
-        progress.remove_task(task)
+    try:
+        with Progress(
+            SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True
+        ) as progress:
+            task = progress.add_task("Generating docs...", total=None)
+            stats = gen.generate(
+                out,
+                skip_existing=skip_existing,
+                enrich=enrich,
+                staleness_days=config.docs_staleness_days,
+            )
+            progress.remove_task(task)
+    finally:
+        if conn is not None:
+            conn.close()
 
     console.print(
         f"[green]✓[/green] Docs generated: "
@@ -125,12 +159,17 @@ def docs_status(output_dir: str | None) -> None:
     config = get_config()
     out = Path(output_dir) if output_dir else _DEFAULT_DOCS_DIR
 
+    conn = None
     try:
-        gen = _get_generator()
+        gen, conn = _get_generator()
     except SystemExit:
         raise
 
-    status = gen.get_status(out, staleness_days=config.docs_staleness_days)
+    try:
+        status = gen.get_status(out, staleness_days=config.docs_staleness_days)
+    finally:
+        if conn is not None:
+            conn.close()
 
     t = Table(title=f"Docs Status: {out}")
     t.add_column("Metric")

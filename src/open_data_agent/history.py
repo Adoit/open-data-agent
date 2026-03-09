@@ -1,15 +1,4 @@
-"""HistoryTracker — JSONL query log with lazy iteration.
-
-Every executed query is appended to ~/.config/open-data-agent/history.jsonl
-(or a configured path) with full metadata.
-
-Usage:
-    from open_data_agent.history import HistoryTracker
-    tracker = HistoryTracker()
-    tracker.append(entry)
-    for entry in tracker.iter_entries():
-        print(entry)
-"""
+"""HistoryTracker — JSONL query log with lazy iteration."""
 
 from __future__ import annotations
 
@@ -30,7 +19,6 @@ logger = logging.getLogger("open_data_agent.history")
 
 _DEFAULT_HISTORY_FILE = "history.jsonl"
 
-# Patterns that may indicate hardcoded secrets in SQL
 _SECRET_PATTERNS = [
     re.compile(r"password\s*=", re.IGNORECASE),
     re.compile(r"secret\s*=", re.IGNORECASE),
@@ -68,13 +56,7 @@ class HistoryTracker:
         self._history_file = history_file or (get_config_dir() / _DEFAULT_HISTORY_FILE)
 
     def append(self, entry: dict[str, Any]) -> None:
-        """Append a single JSONL entry to the history file.
-
-        The file is created if it doesn't exist. Entry must include:
-        id, timestamp, connection, db_type, sql, tables, row_count,
-        duration_ms, question, error.
-        """
-        # Warn if SQL contains secret-like patterns
+        """Append a single JSONL entry to the history file (created if absent)."""
         sql = entry.get("sql", "")
         for pattern in _SECRET_PATTERNS:
             if pattern.search(sql):
@@ -106,10 +88,7 @@ class HistoryTracker:
         self.append(entry)
 
     def iter_entries(self) -> Generator[dict[str, Any], None, None]:
-        """Lazily yield parsed history entries line by line.
-
-        Never loads the entire file into memory.
-        """
+        """Lazily yield parsed history entries from the JSONL file."""
         if not self._history_file.exists():
             return
         with open(self._history_file, encoding="utf-8") as f:

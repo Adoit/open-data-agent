@@ -130,3 +130,27 @@ class TestMemoryManagerSearch:
         mgr = MemoryManager(memory_dir=tmp_path / "nonexistent")
         results = mgr.search("anything")
         assert results == []
+
+    def test_search_reads_each_file_once(self, tmp_path: Path) -> None:
+        """Regression: search() must read each file only once (no double read_text)."""
+        import pathlib
+
+        mgr = MemoryManager(memory_dir=tmp_path / "memory")
+        mgr.add("Revenue insight", "use net price", "business_context")
+
+        reads: list[str] = []
+        orig = pathlib.Path.read_text
+
+        def counting_read(self: pathlib.Path, *args: object, **kwargs: object) -> str:
+            reads.append(str(self))
+            return orig(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        pathlib.Path.read_text = counting_read  # type: ignore[method-assign]
+        try:
+            mgr.search("revenue")
+        finally:
+            pathlib.Path.read_text = orig  # type: ignore[method-assign]
+
+        # Each .md file should be read exactly once during search
+        md_reads = [r for r in reads if r.endswith(".md")]
+        assert md_reads.count(md_reads[0]) == 1, "search() read the same file more than once"

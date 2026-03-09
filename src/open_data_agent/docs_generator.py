@@ -1,15 +1,4 @@
-"""DocGenerator — hierarchical markdown data catalog generator.
-
-Writes a structured catalog to the filesystem:
-    <output_dir>/_index.md
-    <output_dir>/<schema>/_index.md
-    <output_dir>/<schema>/<table>.md
-
-Usage:
-    from open_data_agent.docs_generator import DocGenerator
-    gen = DocGenerator(inspector)
-    gen.generate(Path("docs/data-catalog"))
-"""
+"""DocGenerator — hierarchical markdown data catalog generator."""
 
 from __future__ import annotations
 
@@ -18,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from open_data_agent.exceptions import ConfigError
+from open_data_agent.exceptions import SafetyError
 
 if TYPE_CHECKING:
     from open_data_agent.db.schema import SchemaInspector
@@ -31,30 +20,31 @@ _STALENESS_MARKER = "generated_at:"
 
 
 def validate_path_component(name: str) -> str:
-    """Sanitise a DB identifier for safe filesystem path use.
-
-    Only checks for path-unsafe characters — not DB identifier restrictions.
-
-    Raises:
-        ConfigError: If name contains path-traversal or invalid path characters.
-    """
+    """Sanitise a DB identifier for filesystem use; raises SafetyError on path-unsafe chars."""
     if not name:
-        raise ConfigError("Invalid identifier for path use: empty string")
+        raise SafetyError("Invalid identifier for path use: empty string")
     if "/" in name or "\\" in name or "\0" in name or ".." in name:
-        raise ConfigError(f"Invalid identifier for path use: {name!r}")
+        raise SafetyError(f"Invalid identifier for path use: {name!r}")
     return name
 
 
 def _is_stale(doc_path: Path, staleness_days: int) -> bool:
-    """Return True if the doc was generated more than staleness_days ago."""
+    """Return True if the doc is older than staleness_days (reads frontmatter only)."""
     if not doc_path.exists():
         return True
 
     try:
         content = doc_path.read_text()
-        for line in content.splitlines():
-            if line.startswith(_STALENESS_MARKER):
-                ts_str = line[len(_STALENESS_MARKER) :].strip().strip('"')
+        lines = content.splitlines()
+
+        if not lines or lines[0].strip() != "---":
+            return True  # No frontmatter — treat as stale
+        for line in lines[1:]:
+            stripped = line.strip()
+            if stripped == "---":
+                break
+            if stripped.startswith(_STALENESS_MARKER):
+                ts_str = stripped[len(_STALENESS_MARKER) :].strip().strip('"')
                 ts = datetime.fromisoformat(ts_str)
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=UTC)
@@ -62,15 +52,22 @@ def _is_stale(doc_path: Path, staleness_days: int) -> bool:
                 return age_days > staleness_days
     except Exception:
         return True
-    return False
+
+    return True  # no generated_at in frontmatter
 
 
 class DocGenerator:
     """Generates a hierarchical markdown data catalog from a SchemaInspector."""
 
-    def __init__(self, inspector: SchemaInspector, db_type: str = "sqlite") -> None:
+    def __init__(
+        self,
+        inspector: SchemaInspector,
+        db_type: str = "sqlite",
+        profile_timeout_seconds: int = 30,
+    ) -> None:
         self._inspector = inspector
         self._db_type = db_type
+        self._profile_timeout_seconds = profile_timeout_seconds
 
     def generate(
         self,
@@ -79,17 +76,7 @@ class DocGenerator:
         enrich: bool = False,
         staleness_days: int = 7,
     ) -> dict[str, Any]:
-        """Generate the full data catalog.
-
-        Args:
-            output_dir: Root directory for the catalog.
-            skip_existing: If True, skip tables with fresh (non-stale) docs.
-            enrich: If True, append profile stats to each table doc.
-            staleness_days: Number of days before a doc is considered stale.
-
-        Returns:
-            Dict with keys: tables_generated, tables_skipped, tables_total
-        """
+        """Generate the full data catalog; returns {tables_generated, tables_skipped, tables_total}."""
         output_dir.mkdir(parents=True, exist_ok=True)
         schemas = self._inspector.get_schemas()
 
@@ -100,10 +87,9 @@ class DocGenerator:
             tables = self._inspector.get_tables(schema)
             stats["tables_total"] += len(tables)
 
-            # Create schema directory
             try:
                 schema_dir = output_dir / validate_path_component(schema)
-            except ConfigError:
+            except SafetyError:
                 logger.warning("Skipping schema '%s': invalid path component", schema)
                 continue
 
@@ -113,7 +99,7 @@ class DocGenerator:
             for table in tables:
                 try:
                     table_name = validate_path_component(table)
-                except ConfigError:
+                except SafetyError:
                     logger.warning("Skipping table '%s': invalid path component", table)
                     stats["tables_skipped"] += 1
                     continue
@@ -126,11 +112,16 @@ class DocGenerator:
                     schema_entries.append(table)
                     continue
 
-                # Generate table doc
                 try:
                     cols = self._inspector.get_columns(schema, table)
                     sample = self._inspector.get_sample(schema, table, n=5)
-                    profile = self._inspector.get_profile(schema, table) if enrich else None
+                    profile = (
+                        self._inspector.get_profile(
+                            schema, table, timeout_seconds=self._profile_timeout_seconds
+                        )
+                        if enrich
+                        else None
+                    )
                     generated_at = datetime.now(UTC).isoformat(timespec="seconds")
 
                     content = self._render_table_doc(
@@ -140,15 +131,15 @@ class DocGenerator:
                     stats["tables_generated"] += 1
                     schema_entries.append(table)
                     logger.info("Generated doc for '%s.%s'", schema, table)
+                except OSError:
+                    raise  # systemic I/O failures (disk full, permission denied)
                 except Exception as exc:
                     logger.error("Failed to generate doc for '%s.%s': %s", schema, table, exc)
                     stats["tables_skipped"] += 1
 
-            # Write schema _index.md
             self._write_schema_index(schema_dir, schema, schema_entries)
             catalog_entries.append({"schema": schema, "tables": schema_entries})
 
-        # Write root _index.md
         self._write_catalog_index(output_dir, catalog_entries)
         return stats
 
@@ -224,7 +215,17 @@ class DocGenerator:
         (schema_dir / "_index.md").write_text("\n".join(lines) + "\n")
 
     def _write_catalog_index(self, output_dir: Path, catalog_entries: list[dict[str, Any]]) -> None:
-        lines = ["# Data Catalog", "", "## Schemas", ""]
+        generated_at = datetime.now(UTC).isoformat(timespec="seconds")
+        lines = [
+            "---",
+            f'generated_at: "{generated_at}"',
+            "---",
+            "",
+            "# Data Catalog",
+            "",
+            "## Schemas",
+            "",
+        ]
         for entry in catalog_entries:
             schema = entry["schema"]
             count = len(entry["tables"])
@@ -232,10 +233,7 @@ class DocGenerator:
         (output_dir / "_index.md").write_text("\n".join(lines) + "\n")
 
     def get_status(self, output_dir: Path, staleness_days: int = 7) -> dict[str, Any]:
-        """Return a status summary for the docs in output_dir.
-
-        Returns dict with: total, up_to_date, stale, missing
-        """
+        """Return {total, up_to_date, stale, missing} counts for docs in output_dir."""
         if not output_dir.exists():
             return {"total": 0, "up_to_date": 0, "stale": 0, "missing": 0}
 
@@ -249,7 +247,7 @@ class DocGenerator:
                 try:
                     schema_name = validate_path_component(schema)
                     table_name = validate_path_component(table)
-                except ConfigError:
+                except SafetyError:
                     status["missing"] += 1
                     continue
 

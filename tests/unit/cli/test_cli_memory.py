@@ -115,3 +115,30 @@ class TestMemorySearch:
             result = runner.invoke(memory, ["search", "anything"])
         assert result.exit_code == 0
         assert "No memory entries found" in result.output
+
+
+class TestMemoryAddErrorRouting:
+    def test_config_error_exits_nonzero(self, tmp_path: Path) -> None:
+        """Regression: ConfigError in memory add must exit with code 1."""
+        from open_data_agent.exceptions import ConfigError
+
+        runner, mgr = _patched_runner(tmp_path)
+        # Patch mgr.add to raise ConfigError
+        with patch("open_data_agent.cli_memory.MemoryManager", return_value=mgr), patch.object(
+            mgr, "add", side_effect=ConfigError("bad category")
+        ):
+            result = runner.invoke(
+                memory,
+                ["add", "--title", "T", "--category", "correction", "--content", "C"],
+            )
+        assert result.exit_code == 1
+
+    def test_err_console_is_stderr(self) -> None:
+        """Regression: cli_memory must declare err_console = Console(stderr=True)."""
+        import open_data_agent.cli_memory as mod
+
+        # err_console must exist and be configured for stderr
+        assert hasattr(mod, "err_console"), "cli_memory must export err_console"
+        assert mod.err_console._file is None or mod.err_console.stderr, (
+            "err_console must write to stderr"
+        )

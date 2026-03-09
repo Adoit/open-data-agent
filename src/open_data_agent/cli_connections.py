@@ -1,17 +1,10 @@
-"""oda connections — manage database connections.
-
-Commands:
-    oda connections add       — interactively add a new connection
-    oda connections list      — list all connections (no passwords)
-    oda connections remove    — remove a named connection
-    oda connections test      — test connectivity for a named connection
-    oda connect <name>        — set the active connection
-"""
+"""oda connections — manage database connections."""
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC
+from typing import Any
 
 import click
 from rich.console import Console
@@ -25,9 +18,6 @@ __all__ = ["connections", "connect"]
 logger = logging.getLogger("open_data_agent.cli_connections")
 console = Console()
 err_console = Console(stderr=True)
-
-
-# ── oda connections group ─────────────────────────────────────────────────────
 
 
 @click.group(name="connections")
@@ -135,27 +125,30 @@ def connections_test(name: str) -> None:
 
     db_type = params["db_type"]
     try:
+        _conn: Any  # declared once; each branch assigns to it
         if db_type == "sqlite":
             import sqlite3
 
             db_path = params["database"]
-            conn = sqlite3.connect(db_path)
-            conn.execute("SELECT 1")
-            conn.close()
+            _conn = sqlite3.connect(db_path, check_same_thread=False)
+            _conn.execute("SELECT 1")
+            _conn.close()
 
         elif db_type == "postgresql":
-            import psycopg  # type: ignore[import-untyped]
+            import psycopg
 
-            dsn = (
-                f"host={params['host']} port={params['port']} "
-                f"dbname={params['database']} user={params['username']} "
-                f"password={params['password']}"
-            )
-            with psycopg.connect(dsn, autocommit=True) as conn:
-                conn.execute("SELECT 1")
+            with psycopg.connect(
+                host=params["host"],
+                port=int(params["port"]),
+                dbname=params["database"],
+                user=params["username"],
+                password=params["password"],
+                autocommit=True,
+            ) as _conn:
+                _conn.execute("SELECT 1")
 
         elif db_type == "mysql":
-            import pymysql  # type: ignore[import-untyped]
+            import pymysql
 
             conn_m = pymysql.connect(
                 host=params["host"],
@@ -173,9 +166,6 @@ def connections_test(name: str) -> None:
     except Exception as exc:
         err_console.print(f"[red]✗[/red] Connection failed: {exc}")
         raise SystemExit(1) from exc
-
-
-# ── oda connect <name> ─────────────────────────────────────────────────────────
 
 
 @click.command(name="connect")
@@ -205,10 +195,8 @@ def connect(name: str) -> None:
 
     console.print(f"[green]✓[/green] Connected to {name} ({db_type} @ {host}/{database})")
 
-    # Render OpenCode rules file (Story 3.6 — implemented there fully)
     _render_opencode_rules(name, params)
 
-    # Check for schema docs
     from pathlib import Path
 
     catalog_index = Path("docs") / "data-catalog" / "_index.md"
@@ -221,18 +209,27 @@ def connect(name: str) -> None:
 
 def _render_opencode_rules(name: str, params: dict[str, object]) -> None:
     """Render the OpenCode rules file from template. No-op if template missing."""
+    import importlib.resources
     from datetime import datetime
     from pathlib import Path
 
-    template_paths = [
-        Path("src") / "open_data_agent" / "templates" / "data-agent.md.tmpl",
-        Path(".opencode") / "rules" / "data-agent.md.template",
-    ]
     template_content: str | None = None
-    for tpath in template_paths:
-        if tpath.exists():
-            template_content = tpath.read_text()
-            break
+
+    if hasattr(importlib.resources, "files"):
+        try:
+            ref = importlib.resources.files("open_data_agent") / "templates" / "data-agent.md.tmpl"
+            template_content = ref.read_text(encoding="utf-8")
+        except (FileNotFoundError, OSError, TypeError):
+            pass
+
+    if template_content is None:
+        fallback_paths = [
+            Path(".opencode") / "rules" / "data-agent.md.template",
+        ]
+        for tpath in fallback_paths:
+            if tpath.exists():
+                template_content = tpath.read_text()
+                break
 
     if template_content is None:
         return  # Template not found — skip silently

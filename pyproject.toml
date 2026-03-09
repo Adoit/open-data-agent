@@ -5,7 +5,7 @@ description = "AI-augmented data agent CLI for natural language database queryin
 requires-python = ">=3.12"
 dependencies = [
     "click==8.3.1",
-    "rich==14.0.0",
+    "rich==14.3.3",
     "pyyaml>=6.0",
     "psycopg[binary]>=3.1",
     "pymysql>=1.1",
@@ -49,4 +49,7 @@ dev = [
     "pytest==9.0.2",
     "pytest-cov>=7.0.0",
     "ruff>=0.15.5",
+    "mypy>=1.10",
+    "types-pyyaml>=6.0.12.20250915",
+    "types-pymysql>=1.1.0.20251220",
 ]

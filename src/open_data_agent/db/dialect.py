@@ -1,13 +1,4 @@
-"""DialectAdapter ABC and concrete adapter implementations.
-
-Build order enforced by architecture:
-  1. SQLiteAdapter  — unblocks in-memory unit tests
-  2. PostgreSQLAdapter — discovers interface edge cases
-  3. MySQLAdapter   — interface proven stable last
-
-Usage:
-    from open_data_agent.db.dialect import SQLiteAdapter, PostgreSQLAdapter, MySQLAdapter
-"""
+"""DialectAdapter ABC and SQLite / PostgreSQL / MySQL implementations."""
 
 from __future__ import annotations
 
@@ -30,71 +21,49 @@ __all__ = [
 
 
 class DialectAdapter(ABC):
-    """Abstract base class defining the uniform interface all DB adapters must implement.
-
-    Every method here must be overridden by concrete subclasses.
-    No dialect-specific SQL should appear outside of adapters.
-    """
-
-    # ── Quoting ──────────────────────────────────────────────────────────────
+    """ABC for all DB adapters. All dialect-specific SQL must live in subclasses."""
 
     @abstractmethod
     def quote_identifier(self, name: str) -> str:
-        """Wrap a DB identifier (schema, table, column) in the dialect's quote chars."""
-
-    # ── Date/Time SQL fragments ───────────────────────────────────────────────
+        """Wrap an identifier in the dialect's quote chars."""
 
     @abstractmethod
     def date_trunc(self, field: str, column: str) -> str:
-        """Return a dialect SQL fragment that truncates *column* to *field* granularity.
-
-        Args:
-            field: One of 'year', 'month', 'week', 'day', 'hour', 'minute'.
-            column: Column name (unquoted).
-        """
+        """SQL fragment truncating *column* to *field* granularity (year/month/day/…)."""
 
     @abstractmethod
     def current_timestamp(self) -> str:
-        """Return the dialect SQL expression for the current timestamp."""
+        """SQL expression for the current timestamp."""
 
     @abstractmethod
     def interval(self, n: int, unit: str) -> str:
-        """Return a dialect SQL interval expression.
-
-        Args:
-            n: Number of units.
-            unit: One of 'year', 'month', 'week', 'day', 'hour', 'minute', 'second'.
-        """
-
-    # ── Safety ───────────────────────────────────────────────────────────────
+        """SQL interval expression for *n* *unit*s."""
 
     @property
     @abstractmethod
     def safe_prefixes(self) -> list[str]:
-        """List of allowed (read-only) SQL statement prefixes, e.g. ['SELECT', 'WITH']."""
+        """Allowed read-only statement prefixes."""
 
     @property
     @abstractmethod
     def dangerous_patterns(self) -> list[str]:
-        """List of regex patterns for dialect-specific dangerous SQL constructs."""
-
-    # ── Introspection ─────────────────────────────────────────────────────────
+        """Regex patterns for dialect-specific dangerous constructs."""
 
     @abstractmethod
     def introspect_schemas_sql(self) -> str:
-        """Return SQL that lists all schema names in the connected database."""
+        """SQL that lists schema names."""
 
     @abstractmethod
     def introspect_tables_sql(self, schema: str) -> str:
-        """Return SQL that lists all table names in *schema*."""
+        """SQL that lists table names in *schema*."""
 
     @abstractmethod
     def introspect_columns_sql(self, schema: str, table: str) -> str:
-        """Return SQL (or a PRAGMA) that describes all columns in *schema*.*table*."""
+        """SQL that describes columns in *schema*.*table*."""
 
     @abstractmethod
     def normalize_column_row(self, row: dict[str, Any]) -> NormalizedColumn:
-        """Map a dialect-specific introspection row dict to a NormalizedColumn."""
+        """Map a dialect-specific introspection row to NormalizedColumn."""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -103,15 +72,14 @@ class DialectAdapter(ABC):
 
 
 class SQLiteAdapter(DialectAdapter):
-    """Adapter for SQLite databases using the stdlib sqlite3 driver."""
+    """Adapter for SQLite (stdlib sqlite3)."""
 
     def quote_identifier(self, name: str) -> str:
-        # SQLite uses double-quotes, same as standard SQL / PostgreSQL
         escaped = name.replace('"', '""')
         return f'"{escaped}"'
 
     def date_trunc(self, field: str, column: str) -> str:
-        """Return SQLite strftime fragment equivalent to DATE_TRUNC."""
+        """strftime-based DATE_TRUNC equivalent."""
         formats: dict[str, str] = {
             "year": "%Y-01-01",
             "month": "%Y-%m-01",
@@ -129,11 +97,7 @@ class SQLiteAdapter(DialectAdapter):
         return "datetime('now')"
 
     def interval(self, n: int, unit: str) -> str:
-        """Return SQLite modifier string for date arithmetic.
-
-        Example: adapter.interval(7, 'day') → "'+7 days'"
-        Use with: datetime(column, adapter.interval(7, 'day'))
-        """
+        """SQLite date modifier, e.g. interval(7, 'day') → "'+7 days'"."""
         unit_map: dict[str, str] = {
             "year": "years",
             "month": "months",
@@ -150,6 +114,7 @@ class SQLiteAdapter(DialectAdapter):
 
     @property
     def safe_prefixes(self) -> list[str]:
+        # PRAGMA is the SQLite introspection command; SHOW/DESCRIBE are not supported.
         return ["SELECT", "WITH", "EXPLAIN", "PRAGMA"]
 
     @property
@@ -166,7 +131,7 @@ class SQLiteAdapter(DialectAdapter):
         ]
 
     def introspect_schemas_sql(self) -> str:
-        # SQLite has no named schemas; return 'main' as the single schema
+        # SQLite has no named schemas; expose 'main' as the single schema.
         return "SELECT 'main' AS schema_name"
 
     def introspect_tables_sql(self, schema: str) -> str:
@@ -178,22 +143,18 @@ class SQLiteAdapter(DialectAdapter):
         )
 
     def introspect_columns_sql(self, schema: str, table: str) -> str:
-        # PRAGMA table_info returns: cid, name, type, notnull, dflt_value, pk
         return f"PRAGMA table_info({self.quote_identifier(table)})"
 
     def normalize_column_row(self, row: dict[str, Any]) -> NormalizedColumn:
-        """Map a sqlite PRAGMA table_info row to NormalizedColumn.
-
-        PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
-        """
+        """Map a PRAGMA table_info row (cid, name, type, notnull, dflt_value, pk) to NormalizedColumn."""
         return NormalizedColumn(
             name=str(row["name"]),
             data_type=str(row["type"]) if row["type"] else "TEXT",
             is_nullable=not bool(row["notnull"]),
             default_value=str(row["dflt_value"]) if row["dflt_value"] is not None else None,
             is_primary_key=bool(row["pk"]),
-            ordinal_position=int(row["cid"]) + 1,  # 0-indexed → 1-indexed
-            comment=None,  # SQLite has no column comments
+            ordinal_position=int(row["cid"]) + 1,
+            comment=None,
         )
 
     def execute_introspect_columns(
@@ -202,11 +163,7 @@ class SQLiteAdapter(DialectAdapter):
         schema: str,
         table: str,
     ) -> list[NormalizedColumn]:
-        """Execute PRAGMA table_info and return normalized columns.
-
-        SQLite PRAGMA cannot be parameterized the same way as regular SQL,
-        so this helper executes it directly.
-        """
+        """Execute PRAGMA table_info and return normalized columns."""
         cursor = conn.execute(self.introspect_columns_sql(schema, table))
         columns_desc = [d[0] for d in cursor.description]
         rows = [dict(zip(columns_desc, row, strict=False)) for row in cursor.fetchall()]
@@ -219,7 +176,7 @@ class SQLiteAdapter(DialectAdapter):
 
 
 class PostgreSQLAdapter(DialectAdapter):
-    """Adapter for PostgreSQL databases using psycopg (v3)."""
+    """Adapter for PostgreSQL (psycopg v3)."""
 
     def quote_identifier(self, name: str) -> str:
         escaped = name.replace('"', '""')
@@ -236,6 +193,7 @@ class PostgreSQLAdapter(DialectAdapter):
 
     @property
     def safe_prefixes(self) -> list[str]:
+        # TABLE = shorthand for SELECT * FROM. SHOW = config params. DESCRIBE/PRAGMA not supported.
         return ["SELECT", "WITH", "EXPLAIN", "SHOW", "TABLE"]
 
     @property
@@ -264,15 +222,17 @@ class PostgreSQLAdapter(DialectAdapter):
         )
 
     def introspect_tables_sql(self, schema: str) -> str:
+        # Callers pass (schema,) as bind params.
         return (
             "SELECT table_name "
             "FROM information_schema.tables "
-            f"WHERE table_schema = '{schema}' "
+            "WHERE table_schema = %s "
             "  AND table_type = 'BASE TABLE' "
             "ORDER BY table_name"
         )
 
     def introspect_columns_sql(self, schema: str, table: str) -> str:
+        # Callers pass (schema, table) as bind params.
         return (
             "SELECT "
             "  c.column_name AS name, "
@@ -294,7 +254,7 @@ class PostgreSQLAdapter(DialectAdapter):
             "  ON st.schemaname = c.table_schema AND st.relname = c.table_name "
             "LEFT JOIN pg_catalog.pg_description pgd "
             "  ON pgd.objoid = st.relid AND pgd.objsubid = c.ordinal_position "
-            f"WHERE c.table_schema = '{schema}' AND c.table_name = '{table}' "
+            "WHERE c.table_schema = %s AND c.table_name = %s "
             "ORDER BY c.ordinal_position"
         )
 
@@ -316,15 +276,14 @@ class PostgreSQLAdapter(DialectAdapter):
 
 
 class MySQLAdapter(DialectAdapter):
-    """Adapter for MySQL databases using pymysql."""
+    """Adapter for MySQL (pymysql)."""
 
     def quote_identifier(self, name: str) -> str:
-        # MySQL uses backticks
         escaped = name.replace("`", "``")
         return f"`{escaped}`"
 
     def date_trunc(self, field: str, column: str) -> str:
-        """Return MySQL equivalent of DATE_TRUNC using DATE_FORMAT."""
+        """DATE_FORMAT-based DATE_TRUNC equivalent."""
         formats: dict[str, str] = {
             "year": "%Y-01-01",
             "month": "%Y-%m-01",
@@ -345,6 +304,7 @@ class MySQLAdapter(DialectAdapter):
 
     @property
     def safe_prefixes(self) -> list[str]:
+        # DESCRIBE = SHOW COLUMNS shorthand. PRAGMA/TABLE not supported.
         return ["SELECT", "WITH", "EXPLAIN", "SHOW", "DESCRIBE"]
 
     @property
@@ -371,15 +331,17 @@ class MySQLAdapter(DialectAdapter):
         )
 
     def introspect_tables_sql(self, schema: str) -> str:
+        # Callers pass (schema,) as bind params.
         return (
             "SELECT table_name "
             "FROM information_schema.tables "
-            f"WHERE table_schema = '{schema}' "
+            "WHERE table_schema = %s "
             "  AND table_type = 'BASE TABLE' "
             "ORDER BY table_name"
         )
 
     def introspect_columns_sql(self, schema: str, table: str) -> str:
+        # Callers pass (schema, table) as bind params.
         return (
             "SELECT "
             "  column_name AS name, "
@@ -390,7 +352,7 @@ class MySQLAdapter(DialectAdapter):
             "  ordinal_position, "
             "  column_comment AS comment "
             "FROM information_schema.columns "
-            f"WHERE table_schema = '{schema}' AND table_name = '{table}' "
+            "WHERE table_schema = %s AND table_name = %s "
             "ORDER BY ordinal_position"
         )
 
@@ -402,5 +364,6 @@ class MySQLAdapter(DialectAdapter):
             default_value=str(row["default_value"]) if row["default_value"] is not None else None,
             is_primary_key=bool(row["is_primary_key"]),
             ordinal_position=int(row["ordinal_position"]),
-            comment=str(row["comment"]) if row.get("comment") else None,
+            # COLUMN_COMMENT is "" when unset; use `not in` to preserve comments like "0".
+            comment=str(row["comment"]) if row.get("comment") not in (None, "") else None,
         )

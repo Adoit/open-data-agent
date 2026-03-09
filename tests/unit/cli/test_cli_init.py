@@ -105,3 +105,16 @@ class TestOdaInit:
         assert data["row_limit"] == 1000
         assert data["strict_mode"] is False
         assert data["log_level"] == "INFO"
+
+    def test_no_rich_markup_in_output(self, tmp_path: Path) -> None:
+        """Regression: cli_init must not print '[green]' or '[/green]' literally."""
+        runner = CliRunner()
+        config_dir = tmp_path / "open-data-agent"
+
+        with patch("open_data_agent.cli_init.get_config_dir", return_value=config_dir):
+            result = runner.invoke(cli, ["init"])
+
+        assert "[green]" not in result.output
+        assert "[/green]" not in result.output
+        # Checkmark should appear as the actual Unicode character, not markup
+        assert "✓" in result.output

@@ -72,6 +72,42 @@ class TestSchemaInspectorGetSample:
         result = inspector.get_sample("main", "customers")
         assert result.limit_applied == 5
 
+    def test_truncated_false_when_table_has_fewer_rows_than_n(self) -> None:
+        """Table with exactly 3 rows sampled with n=5 must NOT be truncated."""
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        for i in range(3):
+            conn.execute(f"INSERT INTO t VALUES ({i})")
+        insp = SchemaInspector(SQLiteAdapter(), conn)
+        result = insp.get_sample("main", "t", n=5)
+        assert result.truncated is False
+        assert result.row_count == 3
+
+    def test_truncated_true_when_table_has_more_rows_than_n(self) -> None:
+        """Table with 6 rows sampled with n=5 MUST be truncated."""
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        for i in range(6):
+            conn.execute(f"INSERT INTO t VALUES ({i})")
+        insp = SchemaInspector(SQLiteAdapter(), conn)
+        result = insp.get_sample("main", "t", n=5)
+        assert result.truncated is True
+        assert result.row_count == 5
+
+    def test_truncated_false_when_table_has_exactly_n_rows(self) -> None:
+        """Table with exactly n rows must NOT be marked truncated (no data cut off)."""
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        for i in range(5):
+            conn.execute(f"INSERT INTO t VALUES ({i})")
+        insp = SchemaInspector(SQLiteAdapter(), conn)
+        result = insp.get_sample("main", "t", n=5)
+        assert result.truncated is False
+        assert result.row_count == 5
+
 
 class TestSchemaInspectorGetProfile:
     def test_returns_dict_per_column(

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 from pathlib import Path
+from typing import Any
 
 import click
 import yaml
@@ -19,6 +19,7 @@ __all__ = ["eval_group"]
 
 logger = logging.getLogger("open_data_agent.cli_eval")
 console = Console()
+err_console = Console(stderr=True)
 
 _GOLDEN_QUERIES_PATH = Path("evals") / "golden_queries.yaml"
 _RESULTS_PATH = Path("evals") / "results" / "latest.json"
@@ -35,7 +36,6 @@ def _get_active_connection() -> tuple[str, str] | None:
     name = active_file.read_text().strip()
     if not name:
         return None
-    # Try to get db_type from connections.yaml
     conn_file = get_config_dir() / "connections.yaml"
     if conn_file.exists():
         try:
@@ -48,7 +48,7 @@ def _get_active_connection() -> tuple[str, str] | None:
     return name, "sqlite"
 
 
-def _print_results_table(results: list[dict], title: str = "Eval Results") -> None:
+def _print_results_table(results: list[dict[str, Any]], title: str = "Eval Results") -> None:
     t = Table(title=title)
     t.add_column("ID", style="dim", width=12)
     t.add_column("Question", max_width=40)
@@ -88,8 +88,8 @@ def eval_run(golden_path: str, min_rows: int) -> None:
     """Run the golden SQL regression suite for the active connection."""
     active = _get_active_connection()
     if active is None:
-        console.print("✗ No active connection. Run 'oda connect <name>' first.", style="red")
-        sys.exit(1)
+        err_console.print("[red]✗[/red] No active connection. Run [bold]oda connect <name>[/bold] first.")
+        raise SystemExit(1)
 
     conn_name, db_type = active
     path = Path(golden_path)
@@ -98,8 +98,8 @@ def eval_run(golden_path: str, min_rows: int) -> None:
     try:
         all_entries = runner.load(path)
     except ConfigError as exc:
-        console.print(f"✗ {exc}", style="red")
-        sys.exit(1)
+        err_console.print(f"[red]✗[/red] {exc}")
+        raise SystemExit(1) from exc
 
     entries = runner.filter_for_dialect(all_entries, db_type)
     if not entries:
@@ -108,35 +108,72 @@ def eval_run(golden_path: str, min_rows: int) -> None:
         )
         return
 
-    # Build adapter + connection + engine
+    from open_data_agent.config import get_config
     from open_data_agent.db.connection import ConnectionManager
-    from open_data_agent.db.dialect import MySQLAdapter, PostgreSQLAdapter, SQLiteAdapter
+    from open_data_agent.db.dialect import (
+        DialectAdapter,
+        MySQLAdapter,
+        PostgreSQLAdapter,
+        SQLiteAdapter,
+    )
     from open_data_agent.db.query import QueryEngine
 
     mgr = ConnectionManager()
     conn_params = mgr.get_connection(conn_name)
 
-    if db_type == "sqlite":
-        adapter = SQLiteAdapter()
-        import sqlite3
+    raw_conn: Any = None
+    adapter: DialectAdapter
+    try:
+        if db_type == "sqlite":
+            adapter = SQLiteAdapter()
+            import sqlite3
 
-        raw_conn = sqlite3.connect(conn_params.get("database", ":memory:"))
-    elif db_type == "postgresql":
-        adapter = PostgreSQLAdapter()
-        import psycopg
+            raw_conn = sqlite3.connect(
+                conn_params.get("database", ":memory:"), check_same_thread=False
+            )
+        elif db_type == "postgresql":
+            adapter = PostgreSQLAdapter()
+            import psycopg
 
-        raw_conn = psycopg.connect(conn_params.get("dsn", ""))
-    elif db_type == "mysql":
-        adapter = MySQLAdapter()
-        import pymysql
+            raw_conn = psycopg.connect(
+                host=conn_params["host"],
+                port=int(conn_params["port"]),
+                dbname=conn_params["database"],
+                user=conn_params["username"],
+                password=conn_params["password"],
+                autocommit=True,
+            )
+        elif db_type == "mysql":
+            adapter = MySQLAdapter()
+            import pymysql
 
-        raw_conn = pymysql.connect(**conn_params)
-    else:
-        console.print(f"✗ Unsupported db_type: {db_type}", style="red")
-        sys.exit(1)
+            raw_conn = pymysql.connect(
+                host=conn_params["host"],
+                port=int(conn_params["port"]),
+                database=conn_params["database"],
+                user=conn_params["username"],
+                password=conn_params["password"],
+            )
+        else:
+            err_console.print(f"[red]✗[/red] Unsupported db_type: {db_type}")
+            raise SystemExit(1)
+    except SystemExit:
+        if raw_conn is not None:
+            raw_conn.close()
+        raise
+    except Exception:
+        if raw_conn is not None:
+            raw_conn.close()
+        raise
 
-    engine = QueryEngine(adapter, raw_conn)
-    results = runner.run(entries, adapter, engine, min_rows=min_rows)
+    config = get_config()
+    engine = QueryEngine(adapter, raw_conn, config=config, connection_name=conn_name, db_type=db_type)
+    results: list[dict[str, Any]] = []
+    try:
+        results = runner.run(entries, adapter, engine, min_rows=min_rows)
+    finally:
+        if raw_conn is not None:
+            raw_conn.close()
 
     _print_results_table(results)
 
@@ -144,13 +181,15 @@ def eval_run(golden_path: str, min_rows: int) -> None:
     total = len(results)
     console.print(f"\nPassed: {passed} / {total}")
 
-    # Write results
-    _RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _RESULTS_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
-    console.print(f"Results written to {_RESULTS_PATH}")
+    try:
+        _RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _RESULTS_PATH.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        console.print(f"Results written to {_RESULTS_PATH}")
+    except OSError as exc:
+        err_console.print(f"[yellow]⚠[/yellow] Could not write results file: {exc}")
 
     if passed < total:
-        sys.exit(1)
+        raise SystemExit(1)
 
 
 @eval_group.command(name="results")
@@ -170,8 +209,8 @@ def eval_results(results_path: str) -> None:
     try:
         results = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
-        console.print(f"✗ Failed to read results: {exc}", style="red")
-        sys.exit(1)
+        err_console.print(f"[red]✗[/red] Failed to read results: {exc}")
+        raise SystemExit(1) from exc
 
     if not results:
         console.print("No eval results found. Run 'oda eval run' first.")
@@ -213,10 +252,9 @@ def eval_add(
     try:
         existing = runner.load(path)
     except ConfigError as exc:
-        console.print(f"✗ {exc}", style="red")
-        sys.exit(1)
+        err_console.print(f"[red]✗[/red] {exc}")
+        raise SystemExit(1) from exc
 
-    # Interactive prompts if flags not provided
     if question is None:
         question = click.prompt("Question (natural language)")
 
@@ -233,17 +271,16 @@ def eval_add(
     dialect_list = [d.strip() for d in dialects.split(",") if d.strip()]
     for d in dialect_list:
         if d not in _VALID_DIALECTS:
-            console.print(
-                f"✗ Invalid dialect '{d}'. Must be one of: {', '.join(_VALID_DIALECTS)}",
-                style="red",
+            err_console.print(
+                f"[red]✗[/red] Invalid dialect '{d}'. Must be one of: {', '.join(_VALID_DIALECTS)}"
             )
-            sys.exit(1)
+            raise SystemExit(1)
 
     if entry_id is None:
         domain = click.prompt("Domain (e.g. sales, orders)")
         entry_id = runner.next_id_for_domain(existing, domain)
 
-    entry: dict = {
+    entry: dict[str, Any] = {
         "id": entry_id,
         "question": question,
         "sql": sql_str,
@@ -255,5 +292,5 @@ def eval_add(
         runner.append_entry(path, entry, existing)
         console.print(f"✓ Added eval entry '{entry_id}' to {path}")
     except ConfigError as exc:
-        console.print(f"✗ {exc}", style="red")
-        sys.exit(1)
+        err_console.print(f"[red]✗[/red] {exc}")
+        raise SystemExit(1) from exc

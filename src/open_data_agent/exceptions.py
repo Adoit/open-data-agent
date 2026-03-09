@@ -1,8 +1,4 @@
-"""All custom exceptions and warnings for open-data-agent.
-
-Every exception raised by oda must be defined here.
-No other module should define its own exceptions.
-"""
+"""All custom exceptions and warnings for open-data-agent."""
 
 from __future__ import annotations
 

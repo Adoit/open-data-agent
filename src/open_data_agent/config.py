@@ -1,16 +1,4 @@
-"""Configuration loading, merge logic, and path resolution.
-
-Merge order (later overrides earlier):
-  1. Defaults (hardcoded)
-  2. Global config.yaml  (~/.config/open-data-agent/config.yaml)
-  3. Per-connection options (connections.yaml options: block)
-  4. CLI flags (passed as keyword overrides)
-
-Usage:
-    from open_data_agent.config import get_config, get_config_dir
-    config = get_config()
-    print(config.row_limit)
-"""
+"""Configuration loading and path resolution (defaults → global yaml → connection options → CLI)."""
 
 from __future__ import annotations
 
@@ -47,10 +35,7 @@ class Config:
 
 
 def get_config_dir() -> Path:
-    """Return the resolved path to the config directory (~/.config/open-data-agent/).
-
-    Works correctly on macOS, Linux, and Windows.
-    """
+    """Return the config directory path (~/.config/open-data-agent/)."""
     return Path.home() / ".config" / _CONFIG_DIR_NAME
 
 
@@ -73,16 +58,7 @@ def get_config(
     connection_options: dict[str, Any] | None = None,
     **cli_overrides: Any,
 ) -> Config:
-    """Build and return a resolved Config object.
-
-    Args:
-        connection_options: Optional per-connection options dict from connections.yaml.
-        **cli_overrides: Runtime CLI flag overrides (e.g., row_limit=200).
-
-    Returns:
-        A fully resolved Config dataclass.
-    """
-    # Start with defaults
+    """Build and return a resolved Config, applying connection options and CLI overrides."""
     resolved: dict[str, Any] = {
         "row_limit": 1000,
         "max_row_limit": 10000,
@@ -92,20 +68,17 @@ def get_config(
         "strict_mode": False,
     }
 
-    # Layer 2: global config.yaml
     global_config_path = get_config_dir() / _CONFIG_FILE_NAME
     global_yaml = _load_yaml_file(global_config_path)
     for key in resolved:
         if key in global_yaml:
             resolved[key] = global_yaml[key]
 
-    # Layer 3: per-connection options
     if connection_options:
         for key in resolved:
             if key in connection_options:
                 resolved[key] = connection_options[key]
 
-    # Layer 4: CLI overrides
     for key, value in cli_overrides.items():
         if value is not None and key in resolved:
             resolved[key] = value

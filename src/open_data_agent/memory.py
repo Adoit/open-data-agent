@@ -1,14 +1,4 @@
-"""MemoryManager — curated knowledge files with YAML frontmatter.
-
-Knowledge is stored as flat markdown files in ./memory/ with YAML frontmatter.
-
-Usage:
-    from open_data_agent.memory import MemoryManager
-    mgr = MemoryManager()
-    mgr.add("Revenue column", "Use net_item_price not item_price", "data_quality")
-    for entry in mgr.list_entries():
-        print(entry["title"])
-"""
+"""MemoryManager — curated knowledge files with YAML frontmatter."""
 
 from __future__ import annotations
 
@@ -54,20 +44,7 @@ class MemoryManager:
         category: str,
         tags: list[str] | None = None,
     ) -> Path:
-        """Create a new markdown memory file.
-
-        Args:
-            title: Human-readable title.
-            content: Markdown body content.
-            category: One of: query_pattern, business_context, correction, data_quality.
-            tags: Optional list of tags.
-
-        Returns:
-            Path to the created file.
-
-        Raises:
-            ConfigError: If category is invalid.
-        """
+        """Create a new markdown memory file; raises ConfigError for invalid category."""
         if category not in _VALID_CATEGORIES:
             raise ConfigError(
                 f"Invalid category '{category}'. "
@@ -78,7 +55,6 @@ class MemoryManager:
         slug = _slugify(title)
         target = self._dir / f"{slug}.md"
 
-        # Handle collision
         if target.exists():
             base = slug
             i = 1
@@ -100,10 +76,7 @@ class MemoryManager:
         return target
 
     def list_entries(self) -> list[dict[str, Any]]:
-        """Return all memory entries as a list of frontmatter dicts.
-
-        Does NOT include file body content.
-        """
+        """Return all memory entries as frontmatter dicts (no body content)."""
         if not self._dir.exists():
             return []
         results: list[dict[str, Any]] = []
@@ -115,48 +88,44 @@ class MemoryManager:
         return results
 
     def search(self, term: str) -> list[dict[str, Any]]:
-        """Search entries where title, content, or tags contain term (case-insensitive).
-
-        Returns matching entries with their frontmatter.
-        """
+        """Return entries whose title, tags, or body contain term (case-insensitive)."""
         term_lower = term.lower()
         results: list[dict[str, Any]] = []
         if not self._dir.exists():
             return results
 
         for path in sorted(self._dir.glob("*.md")):
-            text = path.read_text(encoding="utf-8")
-            fm = self._parse_frontmatter(path)
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                logger.warning("Could not read memory file %s: %s", path, exc)
+                continue
+            fm = self._parse_frontmatter_from_text(path, text)
             if fm is None:
                 continue
 
-            # Check title
             if term_lower in str(fm.get("title", "")).lower():
                 fm["_path"] = str(path)
                 results.append(fm)
                 continue
 
-            # Check tags
             tags = fm.get("tags") or []
             if any(term_lower in str(t).lower() for t in tags):
                 fm["_path"] = str(path)
                 results.append(fm)
                 continue
 
-            # Check body content
             if term_lower in text.lower():
                 fm["_path"] = str(path)
                 results.append(fm)
 
         return results
 
-    def _parse_frontmatter(self, path: Path) -> dict[str, Any] | None:
-        """Parse YAML frontmatter from a markdown file."""
+    def _parse_frontmatter_from_text(self, path: Path, text: str) -> dict[str, Any] | None:
+        """Parse YAML frontmatter from an already-read markdown string."""
         try:
-            text = path.read_text(encoding="utf-8")
             if not text.startswith("---"):
                 return None
-            # Extract between first --- and second ---
             parts = text.split("---", 2)
             if len(parts) < 3:
                 return None
@@ -167,3 +136,12 @@ class MemoryManager:
         except Exception as exc:
             logger.warning("Failed to parse frontmatter in %s: %s", path, exc)
             return None
+
+    def _parse_frontmatter(self, path: Path) -> dict[str, Any] | None:
+        """Parse YAML frontmatter from a markdown file."""
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Failed to read memory file %s: %s", path, exc)
+            return None
+        return self._parse_frontmatter_from_text(path, text)

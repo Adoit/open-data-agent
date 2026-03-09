@@ -96,6 +96,46 @@ class TestDangerousPatterns:
             mysql_checker.validate("SELECT 1; LOAD DATA INFILE '/etc/passwd' INTO TABLE t")
 
 
+class TestPerAdapterPrefixes:
+    """Verify dialect-specific safe/blocked prefix behaviour per FR9 spec."""
+
+    def test_show_allowed_pg(self, pg_checker: SafetyChecker) -> None:
+        pg_checker.validate("SHOW search_path")
+
+    def test_show_allowed_mysql(self, mysql_checker: SafetyChecker) -> None:
+        mysql_checker.validate("SHOW TABLES")
+
+    def test_show_blocked_sqlite(self, sqlite_checker: SafetyChecker) -> None:
+        with pytest.raises(SafetyError):
+            sqlite_checker.validate("SHOW TABLES")
+
+    def test_describe_allowed_mysql(self, mysql_checker: SafetyChecker) -> None:
+        mysql_checker.validate("DESCRIBE customers")
+
+    def test_describe_blocked_sqlite(self, sqlite_checker: SafetyChecker) -> None:
+        with pytest.raises(SafetyError):
+            sqlite_checker.validate("DESCRIBE customers")
+
+    def test_describe_blocked_pg(self, pg_checker: SafetyChecker) -> None:
+        with pytest.raises(SafetyError):
+            pg_checker.validate("DESCRIBE customers")
+
+    def test_pragma_allowed_sqlite(self, sqlite_checker: SafetyChecker) -> None:
+        sqlite_checker.validate("PRAGMA table_info(customers)")
+
+    def test_pragma_blocked_pg(self, pg_checker: SafetyChecker) -> None:
+        with pytest.raises(SafetyError):
+            pg_checker.validate("PRAGMA table_info(customers)")
+
+    def test_table_shorthand_allowed_pg(self, pg_checker: SafetyChecker) -> None:
+        """PostgreSQL TABLE <name> is a valid shorthand for SELECT * FROM <name>."""
+        pg_checker.validate("TABLE customers")
+
+    def test_table_shorthand_blocked_sqlite(self, sqlite_checker: SafetyChecker) -> None:
+        with pytest.raises(SafetyError):
+            sqlite_checker.validate("TABLE customers")
+
+
 class TestEdgeCases:
     def test_empty_sql_blocked(self, sqlite_checker: SafetyChecker) -> None:
         with pytest.raises(SafetyError, match="Empty"):

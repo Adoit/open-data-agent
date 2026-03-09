@@ -29,5 +29,8 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check .
 
+      - name: Type check with mypy
+        run: uv run mypy src/open_data_agent --ignore-missing-imports
+
       - name: Run unit tests (no integration)
         run: uv run pytest -m "not integration" --tb=short

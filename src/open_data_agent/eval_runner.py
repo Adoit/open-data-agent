@@ -1,15 +1,4 @@
-"""EvalRunner — Golden SQL regression framework.
-
-Loads golden_queries.yaml, filters by active dialect, executes via QueryEngine,
-and returns structured EvalResult dicts.
-
-Usage:
-    from open_data_agent.eval_runner import EvalRunner
-    runner = EvalRunner()
-    entries = runner.load(Path("evals/golden_queries.yaml"))
-    filtered = runner.filter_for_dialect(entries, "sqlite")
-    results = runner.run(filtered, adapter, query_engine)
-"""
+"""EvalRunner — Golden SQL regression framework."""
 
 from __future__ import annotations
 
@@ -26,9 +15,15 @@ __all__ = ["EvalRunner", "EvalResult"]
 
 logger = logging.getLogger("open_data_agent.eval_runner")
 
-_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*-\d{3}$")  # e.g. sales-001
+# Domain hyphens vs sequence separator resolved via isdigit() check in next_id_for_domain().
+_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*-\d{3}$")  # e.g. sales-001, order-items-001
 
-# Type alias for clarity
+_GOLDEN_QUERIES_HEADER = (
+    "# golden_queries.yaml — Golden SQL regression suite\n"
+    "# Each entry: id, question, sql, dialects, active\n"
+    "---\n"
+)
+
 EvalResult = dict[str, Any]
 
 
@@ -36,14 +31,7 @@ class EvalRunner:
     """Loads, filters, and runs golden SQL queries against a live database."""
 
     def load(self, path: Path) -> list[dict[str, Any]]:
-        """Parse golden_queries.yaml and return all entries.
-
-        Each entry must have: id, question, sql, dialects (list[str]).
-        Optional: active (bool, default True).
-
-        Raises:
-            ConfigError: If the file is missing required fields or malformed.
-        """
+        """Parse golden_queries.yaml; raises ConfigError if malformed or missing required fields."""
         if not path.exists():
             return []
         try:
@@ -63,7 +51,12 @@ class EvalRunner:
             for required in ("id", "question", "sql", "dialects"):
                 if required not in item:
                     raise ConfigError(f"Entry {i} in {path} missing required field '{required}'")
-            # Default active to True
+            entry_id = str(item["id"])
+            if not _ID_PATTERN.match(entry_id):
+                raise ConfigError(
+                    f"Entry {i} in {path} has invalid id '{entry_id}'. "
+                    "IDs must match pattern: <domain>-<NNN> (e.g. sales-001, order-items-001)"
+                )
             item.setdefault("active", True)
             entries.append(item)
 
@@ -84,18 +77,7 @@ class EvalRunner:
         query_engine: Any,
         min_rows: int = 1,
     ) -> list[EvalResult]:
-        """Execute each entry via query_engine and return EvalResult dicts.
-
-        Args:
-            entries: Filtered golden query entries.
-            adapter: Active DialectAdapter (unused directly here; passed for future use).
-            query_engine: QueryEngine instance.
-            min_rows: Minimum rows required for a query to pass (default 1).
-
-        Returns:
-            List of EvalResult dicts with: id, question, sql, passed, row_count,
-            duration_ms, error.
-        """
+        """Execute each entry and return EvalResult dicts with pass/fail status."""
         results: list[EvalResult] = []
         for entry in entries:
             qid = entry["id"]
@@ -131,10 +113,7 @@ class EvalRunner:
         return results
 
     def next_id_for_domain(self, entries: list[dict[str, Any]], domain: str) -> str:
-        """Generate the next sequential ID for a given domain.
-
-        Format: {domain}-{sequence zero-padded to 3 digits}, e.g. sales-003.
-        """
+        """Return the next sequential ID for domain, e.g. sales-003 (domain must match exactly)."""
         max_seq = 0
         prefix = f"{domain}-"
         for e in entries:
@@ -143,7 +122,13 @@ class EvalRunner:
                 tail = eid[len(prefix) :]
                 if tail.isdigit():
                     max_seq = max(max_seq, int(tail))
-        return f"{domain}-{max_seq + 1:03d}"
+        next_seq = max_seq + 1
+        if next_seq > 999:
+            raise ConfigError(
+                f"Domain '{domain}' has reached the maximum of 999 entries. "
+                "Use a more specific domain name (e.g. 'sales-2026') to continue."
+            )
+        return f"{domain}-{next_seq:03d}"
 
     def append_entry(
         self,
@@ -151,25 +136,36 @@ class EvalRunner:
         entry: dict[str, Any],
         existing: list[dict[str, Any]],
     ) -> None:
-        """Append a new entry to golden_queries.yaml.
-
-        Raises:
-            ConfigError: If the entry ID already exists.
-        """
-        existing_ids = {str(e["id"]) for e in existing}
-        if entry["id"] in existing_ids:
-            raise ConfigError(f"ID '{entry['id']}' already exists. IDs are permanent.")
-
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists():
-            path.write_text(
-                "# golden_queries.yaml — Golden SQL regression suite\n# Each entry: id, question, sql, dialects, active\n---\n",
-                encoding="utf-8",
+        """Append a new entry to golden_queries.yaml; raises ConfigError on duplicate or invalid ID."""
+        entry_id = str(entry["id"])
+        if not _ID_PATTERN.match(entry_id):
+            raise ConfigError(
+                f"Invalid id '{entry_id}'. IDs must match pattern: <domain>-<NNN> "
+                "(e.g. sales-001, order-items-001)"
             )
 
-        # Read existing content and append new entry
-        all_entries = existing + [entry]
-        path.write_text(
-            yaml.dump(all_entries, default_flow_style=False, allow_unicode=True, sort_keys=False),
-            encoding="utf-8",
-        )
+        existing_ids = {str(e["id"]) for e in existing}
+        if entry_id in existing_ids:
+            raise ConfigError(f"ID '{entry_id}' already exists. IDs are permanent.")
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Re-read from disk to reduce TOCTOU window before writing.
+        on_disk = self.load(path)
+        on_disk_ids = {str(e["id"]) for e in on_disk}
+        if entry_id in on_disk_ids:
+            raise ConfigError(f"ID '{entry_id}' already exists. IDs are permanent.")
+
+        all_entries = on_disk + [entry]
+        try:
+            path.write_text(
+                _GOLDEN_QUERIES_HEADER
+                + yaml.dump(
+                    all_entries, default_flow_style=False, allow_unicode=True, sort_keys=False
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            raise ConfigError(
+                f"Failed to write golden queries file '{path}': {exc}"
+            ) from exc

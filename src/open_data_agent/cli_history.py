@@ -33,7 +33,6 @@ def history_list(n: int) -> None:
         console.print("No history found.")
         return
 
-    # Newest first
     entries = entries[-n:][::-1]
 
     t = Table(title=f"Recent Queries (last {len(entries)})")

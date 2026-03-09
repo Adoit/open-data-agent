@@ -20,8 +20,9 @@ def sqlite_db() -> Generator[sqlite3.Connection, None, None]:
     """Return a session-scoped in-memory SQLite connection with the standard fixture schema.
 
     Tables: customers, orders, products (see tests/fixtures/schema.sql)
+    check_same_thread=False is required because QueryEngine executes queries in a worker thread.
     """
-    conn = sqlite3.connect(":memory:")
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
 
     schema_sql = (_FIXTURES_DIR / "schema.sql").read_text()
@@ -35,8 +36,11 @@ def sqlite_db() -> Generator[sqlite3.Connection, None, None]:
 
 @pytest.fixture(scope="session")
 def sqlite_db_with_data() -> Generator[sqlite3.Connection, None, None]:
-    """Session-scoped in-memory SQLite connection with standard schema AND seed data."""
-    conn = sqlite3.connect(":memory:")
+    """Session-scoped in-memory SQLite connection with standard schema AND seed data.
+
+    check_same_thread=False is required because QueryEngine executes queries in a worker thread.
+    """
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
 
     schema_sql = (_FIXTURES_DIR / "schema.sql").read_text()

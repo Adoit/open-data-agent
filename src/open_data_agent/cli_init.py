@@ -10,10 +10,13 @@ import os
 
 import click
 import yaml
+from rich.console import Console
 
 from open_data_agent.config import get_config_dir
 
 __all__ = ["init"]
+
+console = Console()
 
 _DEFAULT_CONFIG_YAML: dict[str, object] = {
     "row_limit": 1000,
@@ -36,31 +39,31 @@ def init() -> None:
     config_dir = get_config_dir()
 
     if config_dir.exists():
-        click.echo("Already initialised.")
+        console.print("Already initialised.")
         return
 
     # Create directory
     config_dir.mkdir(parents=True, exist_ok=True)
-    click.echo(f"[green]✓[/green] Created {config_dir}/", color=True)
+    console.print(f"[green]✓[/green] Created {config_dir}/")
 
     # Create connections.yaml with secure permissions (owner read/write only)
     connections_path = config_dir / "connections.yaml"
     fd = os.open(str(connections_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         yaml.dump({}, f)
-    click.echo("[green]✓[/green] Created connections.yaml (chmod 600)", color=True)
+    console.print("[green]✓[/green] Created connections.yaml (chmod 600)")
 
     # Create config.yaml with defaults
     config_path = config_dir / "config.yaml"
     config_path.write_text(yaml.dump(_DEFAULT_CONFIG_YAML, default_flow_style=False))
-    click.echo("[green]✓[/green] Created config.yaml with defaults", color=True)
+    console.print("[green]✓[/green] Created config.yaml with defaults")
 
-    click.echo(
+    console.print(
         "\nNext steps:\n"
         "  1. Add a connection:     oda connections add\n"
-        "  2. Activate it:          oda connect <name>\n"
+        r"  2. Activate it:          oda connect <name>" + "\n"
         "  3. Generate schema docs: oda docs generate\n"
         '  4. Start querying!       oda query "SELECT ..."\n'
         "\nOpenCode users: rules file will be at .opencode/rules/data-agent.md\n"
-        "after you run 'oda connect <name>'"
+        r"after you run 'oda connect <name>'"
     )
