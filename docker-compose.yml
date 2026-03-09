@@ -1,0 +1,31 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: oda_test
+      POSTGRES_PASSWORD: oda_test_pass
+      POSTGRES_DB: oda_test_db
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oda_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: oda_root_pass
+      MYSQL_USER: oda_test
+      MYSQL_PASSWORD: oda_test_pass
+      MYSQL_DATABASE: oda_test_db
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "oda_test", "-poda_test_pass"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

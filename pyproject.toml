@@ -1,0 +1,52 @@
+[project]
+name = "open-data-agent"
+version = "0.1.0"
+description = "AI-augmented data agent CLI for natural language database querying"
+requires-python = ">=3.12"
+dependencies = [
+    "click==8.3.1",
+    "rich==14.0.0",
+    "pyyaml>=6.0",
+    "psycopg[binary]>=3.1",
+    "pymysql>=1.1",
+]
+
+[project.scripts]
+oda = "open_data_agent.cli:cli"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/open_data_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: marks tests as integration tests requiring live DB (deselect with '-m \"not integration\"')",
+]
+addopts = "-m 'not integration'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[dependency-groups]
+dev = [
+    "pytest==9.0.2",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.5",
+]
