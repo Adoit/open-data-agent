@@ -25,6 +25,15 @@ docs/data-catalog/
 history/
 .opencode/rules/data-agent.md
 
+# BMAD framework installation (tool infrastructure, not project code)
+_bmad/
+# BMAD generated outputs (keep planning-artifacts, ignore the rest)
+_bmad-output/bmb-creations/
+_bmad-output/implementation-artifacts/
+# BMAD IDE agent configs (generated from _bmad installation)
+.opencode/agents/
+.opencode/commands/
+
 # Environment
 .env
 *.env.local
