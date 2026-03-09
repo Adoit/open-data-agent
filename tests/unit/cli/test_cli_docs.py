@@ -49,9 +49,7 @@ class TestOdaDocsGenerate:
         with patch("open_data_agent.cli_docs.ConnectionManager") as mock_mgr:
             mock_mgr.return_value.get_active_connection.return_value = "test"
             mock_mgr.return_value.get_connection.return_value = _make_params(db_path)
-            result = runner.invoke(
-                cli, ["docs", "generate", "--output-dir", str(out_dir)]
-            )
+            result = runner.invoke(cli, ["docs", "generate", "--output-dir", str(out_dir)])
         assert result.exit_code == 0
         assert (out_dir / "_index.md").exists()
         assert (out_dir / "main" / "customers.md").exists()
@@ -63,9 +61,7 @@ class TestOdaDocsGenerate:
         with patch("open_data_agent.cli_docs.ConnectionManager") as mock_mgr:
             mock_mgr.return_value.get_active_connection.return_value = "test"
             mock_mgr.return_value.get_connection.return_value = _make_params(db_path)
-            result = runner.invoke(
-                cli, ["docs", "generate", "--output-dir", str(out_dir)]
-            )
+            result = runner.invoke(cli, ["docs", "generate", "--output-dir", str(out_dir)])
         assert result.exit_code == 0
         assert "tables written" in result.output or "generated" in result.output.lower()
 
@@ -107,9 +103,7 @@ class TestOdaDocsStatus:
             table_doc = out_dir / "main" / "customers.md"
             if table_doc.exists():
                 table_doc.unlink()
-            result = runner.invoke(
-                cli, ["docs", "status", "--output-dir", str(out_dir)]
-            )
+            result = runner.invoke(cli, ["docs", "status", "--output-dir", str(out_dir)])
         assert result.exit_code == 1
 
     def test_exits_0_when_docs_fresh(self, tmp_path: Path) -> None:
@@ -122,7 +116,5 @@ class TestOdaDocsStatus:
             # Generate first
             runner.invoke(cli, ["docs", "generate", "--output-dir", str(out_dir)])
             # Status should pass
-            result = runner.invoke(
-                cli, ["docs", "status", "--output-dir", str(out_dir)]
-            )
+            result = runner.invoke(cli, ["docs", "status", "--output-dir", str(out_dir)])
         assert result.exit_code == 0

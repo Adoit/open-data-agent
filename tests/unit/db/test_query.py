@@ -144,9 +144,7 @@ class TestLimitInjection:
         engine = QueryEngine(SQLiteAdapter(), sqlite_db_with_data, config=config)
         # String literal contains 'old LIMIT 99999'; the real LIMIT clause is LIMIT 500
         # The clamp must rewrite LIMIT 500 → LIMIT 5, leaving the string literal intact
-        result = engine.execute(
-            "SELECT * FROM customers WHERE name != 'old LIMIT 99999' LIMIT 500"
-        )
+        result = engine.execute("SELECT * FROM customers WHERE name != 'old LIMIT 99999' LIMIT 500")
         assert result.error is None
         assert result.limit_applied == 5
 

@@ -166,6 +166,4 @@ class EvalRunner:
                 encoding="utf-8",
             )
         except OSError as exc:
-            raise ConfigError(
-                f"Failed to write golden queries file '{path}': {exc}"
-            ) from exc
+            raise ConfigError(f"Failed to write golden queries file '{path}': {exc}") from exc

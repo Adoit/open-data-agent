@@ -124,8 +124,9 @@ class TestMemoryAddErrorRouting:
 
         runner, mgr = _patched_runner(tmp_path)
         # Patch mgr.add to raise ConfigError
-        with patch("open_data_agent.cli_memory.MemoryManager", return_value=mgr), patch.object(
-            mgr, "add", side_effect=ConfigError("bad category")
+        with (
+            patch("open_data_agent.cli_memory.MemoryManager", return_value=mgr),
+            patch.object(mgr, "add", side_effect=ConfigError("bad category")),
         ):
             result = runner.invoke(
                 memory,

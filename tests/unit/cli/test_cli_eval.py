@@ -67,7 +67,9 @@ class TestOdaEvalRunHappyPath:
         )
         runner = CliRunner()
         with (
-            patch("open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")),
+            patch(
+                "open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")
+            ),
             patch("open_data_agent.db.connection.ConnectionManager") as mock_mgr,
         ):
             mock_mgr.return_value.get_connection.return_value = _make_params(db_path)
@@ -93,7 +95,9 @@ class TestOdaEvalRunHappyPath:
         )
         runner = CliRunner()
         with (
-            patch("open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")),
+            patch(
+                "open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")
+            ),
             patch("open_data_agent.db.connection.ConnectionManager") as mock_mgr,
             patch("open_data_agent.cli_eval._RESULTS_PATH", results_path),
         ):
@@ -121,7 +125,9 @@ class TestOdaEvalRunHappyPath:
         )
         runner = CliRunner()
         with (
-            patch("open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")),
+            patch(
+                "open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")
+            ),
             patch("open_data_agent.db.connection.ConnectionManager") as mock_mgr,
         ):
             mock_mgr.return_value.get_connection.return_value = _make_params(db_path)
@@ -143,7 +149,9 @@ class TestOdaEvalRunHappyPath:
             ],
         )
         runner = CliRunner()
-        with patch("open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")):
+        with patch(
+            "open_data_agent.cli_eval._get_active_connection", return_value=("test", "sqlite")
+        ):
             result = runner.invoke(cli, ["eval", "run", "--path", str(gq)])
         # No matching queries → exits 0 with info message
         assert result.exit_code == 0
@@ -191,11 +199,16 @@ class TestOdaEvalAdd:
             [
                 "eval",
                 "add",
-                "--id", "sales-001",
-                "--question", "How many customers?",
-                "--sql", "SELECT COUNT(*) FROM customers",
-                "--dialects", "sqlite",
-                "--path", str(gq),
+                "--id",
+                "sales-001",
+                "--question",
+                "How many customers?",
+                "--sql",
+                "SELECT COUNT(*) FROM customers",
+                "--dialects",
+                "sqlite",
+                "--path",
+                str(gq),
             ],
         )
         assert result.exit_code == 0
@@ -209,24 +222,36 @@ class TestOdaEvalAdd:
         runner.invoke(
             cli,
             [
-                "eval", "add",
-                "--id", "sales-001",
-                "--question", "q",
-                "--sql", "SELECT 1",
-                "--dialects", "sqlite",
-                "--path", str(gq),
+                "eval",
+                "add",
+                "--id",
+                "sales-001",
+                "--question",
+                "q",
+                "--sql",
+                "SELECT 1",
+                "--dialects",
+                "sqlite",
+                "--path",
+                str(gq),
             ],
         )
         # Duplicate add
         result = runner.invoke(
             cli,
             [
-                "eval", "add",
-                "--id", "sales-001",
-                "--question", "q2",
-                "--sql", "SELECT 2",
-                "--dialects", "sqlite",
-                "--path", str(gq),
+                "eval",
+                "add",
+                "--id",
+                "sales-001",
+                "--question",
+                "q2",
+                "--sql",
+                "SELECT 2",
+                "--dialects",
+                "sqlite",
+                "--path",
+                str(gq),
             ],
         )
         assert result.exit_code == 1
@@ -237,12 +262,18 @@ class TestOdaEvalAdd:
         result = runner.invoke(
             cli,
             [
-                "eval", "add",
-                "--id", "sales-001",
-                "--question", "q",
-                "--sql", "SELECT 1",
-                "--dialects", "oracle",
-                "--path", str(gq),
+                "eval",
+                "add",
+                "--id",
+                "sales-001",
+                "--question",
+                "q",
+                "--sql",
+                "SELECT 1",
+                "--dialects",
+                "oracle",
+                "--path",
+                str(gq),
             ],
         )
         assert result.exit_code == 1

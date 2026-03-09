@@ -101,8 +101,7 @@ class TestOdaQueryHappyPath:
         # (which start with the ⚠ character written by err_console) so the CSV
         # parser only sees the header + data rows.
         csv_lines = [
-            line for line in result.output.splitlines()
-            if line and not line.startswith("\u26a0")
+            line for line in result.output.splitlines() if line and not line.startswith("\u26a0")
         ]
         reader = csv.DictReader(csv_lines)
         rows = list(reader)

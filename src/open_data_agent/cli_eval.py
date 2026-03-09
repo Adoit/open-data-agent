@@ -88,7 +88,9 @@ def eval_run(golden_path: str, min_rows: int) -> None:
     """Run the golden SQL regression suite for the active connection."""
     active = _get_active_connection()
     if active is None:
-        err_console.print("[red]✗[/red] No active connection. Run [bold]oda connect <name>[/bold] first.")
+        err_console.print(
+            "[red]✗[/red] No active connection. Run [bold]oda connect <name>[/bold] first."
+        )
         raise SystemExit(1)
 
     conn_name, db_type = active
@@ -167,7 +169,9 @@ def eval_run(golden_path: str, min_rows: int) -> None:
         raise
 
     config = get_config()
-    engine = QueryEngine(adapter, raw_conn, config=config, connection_name=conn_name, db_type=db_type)
+    engine = QueryEngine(
+        adapter, raw_conn, config=config, connection_name=conn_name, db_type=db_type
+    )
     results: list[dict[str, Any]] = []
     try:
         results = runner.run(entries, adapter, engine, min_rows=min_rows)
