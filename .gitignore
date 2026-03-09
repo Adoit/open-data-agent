@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.egg
+
+# uv
+.uv/
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Auto-generated content (never commit)
+docs/data-catalog/
+history/
+.opencode/rules/data-agent.md
+evals/results/
+
+# BMAD framework installation (tool infrastructure, not project code)
+_bmad/
+# BMAD generated outputs (all)
+_bmad-output/
+# BMAD IDE agent configs (generated from _bmad installation)
+.opencode/agents/
+.opencode/commands/
+
+# Environment
+.env
+*.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
