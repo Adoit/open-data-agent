@@ -1,18 +1,61 @@
-"""Shared pytest fixtures for all tests.
-
-Key fixtures:
-    sqlite_db: session-scoped in-memory SQLite connection with standard fixture schema.
-"""
+"""Shared pytest fixtures for all tests."""
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Generator
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 _FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+# ---------------------------------------------------------------------------
+# Keyring: replace OS keychain with an in-memory dict for all unit tests.
+# Without this, tests would either require a real keychain or fail on CI.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def mock_keyring() -> Generator[dict[str, str], None, None]:
+    """Autouse fixture: redirect keyring to an in-memory store for all tests."""
+    store: dict[str, str] = {}
+
+    def _set(name: str, password: str) -> bool:
+        store[name] = password
+        return True
+
+    def _get(name: str) -> str | None:
+        return store.get(name)
+
+    def _delete(name: str) -> None:
+        store.pop(name, None)
+
+    with (
+        patch.object(
+            __import__(
+                "open_data_agent.db.connection", fromlist=["ConnectionManager"]
+            ).ConnectionManager,
+            "_keyring_set",
+            lambda self, n, p: _set(n, p),
+        ),
+        patch.object(
+            __import__(
+                "open_data_agent.db.connection", fromlist=["ConnectionManager"]
+            ).ConnectionManager,
+            "_keyring_get",
+            lambda self, n: _get(n),
+        ),
+        patch.object(
+            __import__(
+                "open_data_agent.db.connection", fromlist=["ConnectionManager"]
+            ).ConnectionManager,
+            "_keyring_delete",
+            lambda self, n: _delete(n),
+        ),
+    ):
+        yield store
 
 
 @pytest.fixture(scope="session")
