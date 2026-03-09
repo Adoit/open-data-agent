@@ -7,12 +7,14 @@ passwords fall back to plaintext in connections.yaml with a warning.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
 from pathlib import Path
 from typing import Any
 
+import keyring
 import yaml
 
 from open_data_agent.config import get_config_dir
@@ -60,7 +62,7 @@ class ConnectionManager:
             raise ConfigError(f"Failed to parse connections.yaml: {exc}") from exc
 
     def _save_connections(self, connections: dict[str, dict[str, Any]]) -> None:
-        """Write connections.yaml atomically with 0o600 permissions."""
+        """Write connections.yaml with 0o600 permissions (owner read/write only)."""
         self._config_dir.mkdir(parents=True, exist_ok=True)
         path = str(self._connections_path)
         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
@@ -68,35 +70,29 @@ class ConnectionManager:
             yaml.dump(connections, f, default_flow_style=False)
 
     def _keyring_set(self, name: str, password: str) -> bool:
-        """Store password in OS keychain. Returns True on success, False if unavailable."""
+        """Store password in OS keychain. Returns True on success, False on failure."""
         try:
-            import keyring
-            import keyring.errors
-
             keyring.set_password(_KEYRING_SERVICE, name, password)
             return True
         except Exception as exc:  # noqa: BLE001
-            logger.warning("keyring unavailable — storing password in plaintext: %s", exc)
+            logger.warning(
+                "keyring write failed for '%s' — password will be stored in plaintext: %s",
+                name,
+                exc,
+            )
             return False
 
     def _keyring_get(self, name: str) -> str | None:
         """Retrieve password from OS keychain, or None if unavailable/not found."""
         try:
-            import keyring
-
             return keyring.get_password(_KEYRING_SERVICE, name)
         except Exception:  # noqa: BLE001
             return None
 
     def _keyring_delete(self, name: str) -> None:
         """Delete keychain entry; silently no-ops if not found or unavailable."""
-        try:
-            import keyring
-            import keyring.errors
-
+        with contextlib.suppress(Exception):
             keyring.delete_password(_KEYRING_SERVICE, name)
-        except Exception:  # noqa: BLE001
-            pass
 
     def save_connection(self, name: str, params: dict[str, Any]) -> None:
         """Save a named connection. Raises ConfigError on missing/invalid fields."""
@@ -113,7 +109,7 @@ class ConnectionManager:
         stored = dict(params)
         password = str(stored.pop("password", ""))
 
-        # Try keyring first; fall back to plaintext if unavailable.
+        self._keyring_delete(name)
         if self._keyring_set(name, password):
             stored["_keyring"] = True
         else:

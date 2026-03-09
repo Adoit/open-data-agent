@@ -89,42 +89,14 @@ class QueryEngine:
         columns: list[str] = []
         rows: list[tuple[object, ...]] = []
 
-        result_holder: dict[str, Any] = {}
-        exc_holder: list[Exception] = []
-
-        def _run() -> None:
-            try:
-                cursor = self._conn.execute(sql_with_limit)
-                result_holder["columns"] = (
-                    [d[0] for d in cursor.description] if cursor.description else []
-                )
-                result_holder["rows"] = [tuple(r) for r in cursor.fetchall()]
-            except Exception as exc:
-                exc_holder.append(exc)
-
-        thread = threading.Thread(target=_run, daemon=True)
-        thread.start()
-        thread.join(timeout=timeout_seconds)
-
-        if thread.is_alive():
-            # SQLite: interrupt(); psycopg v3: cancel(); pymysql: no-op (daemon reaped at exit).
-            with contextlib.suppress(AttributeError):
-                self._conn.interrupt()
-            try:
-                self._conn.cancel()
-            except AttributeError:
-                pass
-            except Exception as _cancel_exc:  # noqa: BLE001
-                logger.debug("conn.cancel() raised: %s", _cancel_exc)
-            thread.join(timeout=1.0)
-            error = f"Query timed out after {timeout_seconds}s"
-            logger.error("Query timed out: %s", sql_with_limit[:200])
-        elif exc_holder:
-            error = str(exc_holder[0])
-            logger.error("Query execution failed: %s", exc_holder[0])
+        if self._adapter.supports_server_timeout:
+            columns, rows, error = self._execute_with_server_timeout(
+                sql_with_limit, timeout_seconds
+            )
         else:
-            columns = result_holder.get("columns", [])
-            rows = result_holder.get("rows", [])
+            columns, rows, error = self._execute_with_thread_timeout(
+                sql_with_limit, timeout_seconds
+            )
 
         duration_ms = (time.monotonic() - t0) * 1000
 
@@ -151,6 +123,87 @@ class QueryEngine:
                 logger.warning("Failed to log to history: %s", exc)
 
         return result
+
+    def _execute_with_server_timeout(
+        self, sql: str, timeout_seconds: int
+    ) -> tuple[list[str], list[tuple[object, ...]], str | None]:
+        """Execute using a DB-level statement timeout (PostgreSQL, MySQL)."""
+        try:
+            self._adapter.set_statement_timeout(self._conn, timeout_seconds)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Failed to set DB-level statement timeout (%ss): %s — "
+                "query will proceed without server-side timeout",
+                timeout_seconds,
+                exc,
+            )
+
+        try:
+            cursor = self._conn.execute(sql)
+            cols = [d[0] for d in cursor.description] if cursor.description else []
+            fetched = [tuple(r) for r in cursor.fetchall()]
+            return cols, fetched, None
+        except Exception as exc:  # noqa: BLE001
+            if self._is_timeout_exception(exc):
+                logger.error("Query timed out: %s", sql[:200])
+                return [], [], f"Query timed out after {timeout_seconds}s"
+            logger.error("Query execution failed: %s", exc)
+            return [], [], str(exc)
+        finally:
+            with contextlib.suppress(Exception):
+                self._adapter.set_statement_timeout(self._conn, 0)
+
+    @staticmethod
+    def _is_timeout_exception(exc: Exception) -> bool:
+        """True if *exc* is a DB-level statement timeout (pgcode 57014 or MySQL errno 3024/1969)."""
+        pgcode = getattr(exc, "pgcode", None) or getattr(exc, "sqlstate", None)
+        if pgcode == "57014":
+            return True
+        errno = getattr(exc, "args", (None,))[0] if exc.args else None
+        return errno in (3024, 1969)
+
+    def _execute_with_thread_timeout(
+        self, sql: str, timeout_seconds: int
+    ) -> tuple[list[str], list[tuple[object, ...]], str | None]:
+        """Execute in a daemon thread with a join timeout (SQLite fallback)."""
+        result_holder: dict[str, Any] = {}
+        exc_holder: list[Exception] = []
+
+        def _run() -> None:
+            try:
+                cursor = self._conn.execute(sql)
+                result_holder["columns"] = (
+                    [d[0] for d in cursor.description] if cursor.description else []
+                )
+                result_holder["rows"] = [tuple(r) for r in cursor.fetchall()]
+            except Exception as exc:
+                exc_holder.append(exc)
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        thread.join(timeout=timeout_seconds)
+
+        if thread.is_alive():
+            with contextlib.suppress(AttributeError):
+                self._conn.interrupt()
+            thread.join(timeout=1.0)
+            if thread.is_alive():
+                logger.warning(
+                    "Query thread did not stop after interrupt — thread may be leaked: %s",
+                    sql[:200],
+                )
+            logger.error("Query timed out: %s", sql[:200])
+            return [], [], f"Query timed out after {timeout_seconds}s"
+
+        if exc_holder:
+            logger.error("Query execution failed: %s", exc_holder[0])
+            return [], [], str(exc_holder[0])
+
+        return (
+            result_holder.get("columns", []),
+            result_holder.get("rows", []),
+            None,
+        )
 
     def _inject_limit(self, sql: str) -> tuple[str, int, bool]:
         """Inject or clamp LIMIT; returns (sql_with_limit, effective_limit, was_truncated)."""

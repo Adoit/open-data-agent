@@ -14,6 +14,11 @@ if TYPE_CHECKING:
 
 __all__ = ["DiagnosticEngine"]
 
+# Each (col, table) pair fires 2 live queries; cap combinations to bound diagnostic overhead.
+_MAX_DIAG_COLUMNS = 4
+_MAX_DIAG_TABLES = 2
+_MAX_DIAG_SAMPLE_VALUES = 5  # DISTINCT sample values fetched per (col, table) pair
+
 logger = logging.getLogger("open_data_agent.db.diagnostics")
 
 _TABLE_PATTERN = re.compile(
@@ -91,14 +96,14 @@ class DiagnosticEngine:
                     lines.append(f"[diagnostic]   Table '{table}': could not count rows.")
 
             filter_cols = _extract_filter_columns(sql)
-            for col in filter_cols[:4]:  # limit to 4 filter columns
-                for table in table_names[:2]:
+            for col in filter_cols[:_MAX_DIAG_COLUMNS]:
+                for table in table_names[:_MAX_DIAG_TABLES]:
                     try:
                         quoted_table = self._adapter.quote_identifier(table)
                         quoted_col = self._adapter.quote_identifier(col)
                         cursor = self._conn.execute(
                             f"SELECT DISTINCT {quoted_col} FROM {quoted_table} "
-                            f"WHERE {quoted_col} IS NOT NULL LIMIT 5"
+                            f"WHERE {quoted_col} IS NOT NULL LIMIT {_MAX_DIAG_SAMPLE_VALUES}"
                         )
                         sample_vals = [str(r[0]) for r in cursor.fetchall()]
                         cursor2 = self._conn.execute(

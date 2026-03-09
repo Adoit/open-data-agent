@@ -65,6 +65,14 @@ class DialectAdapter(ABC):
     def normalize_column_row(self, row: dict[str, Any]) -> NormalizedColumn:
         """Map a dialect-specific introspection row to NormalizedColumn."""
 
+    @property
+    def supports_server_timeout(self) -> bool:
+        """True if the dialect supports a DB-level statement timeout (no thread needed)."""
+        return False
+
+    def set_statement_timeout(self, conn: Any, timeout_seconds: int) -> None:  # noqa: B027
+        """Set a DB-level statement timeout on *conn*. No-op for dialects that don't support it."""
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SQLiteAdapter
@@ -211,6 +219,14 @@ class PostgreSQLAdapter(DialectAdapter):
             r"ALTER\s+SYSTEM",
         ]
 
+    @property
+    def supports_server_timeout(self) -> bool:
+        return True
+
+    def set_statement_timeout(self, conn: Any, timeout_seconds: int) -> None:
+        """Set PostgreSQL statement_timeout (milliseconds)."""
+        conn.execute(f"SET statement_timeout = {timeout_seconds * 1000}")
+
     def introspect_schemas_sql(self) -> str:
         return (
             "SELECT schema_name "
@@ -321,6 +337,14 @@ class MySQLAdapter(DialectAdapter):
             r"INTO\s+OUTFILE",
             r"\bGRANT\b",
         ]
+
+    @property
+    def supports_server_timeout(self) -> bool:
+        return True
+
+    def set_statement_timeout(self, conn: Any, timeout_seconds: int) -> None:
+        """Set MySQL MAX_EXECUTION_TIME (ms). NOTE: applies to SELECT only; 0 disables."""
+        conn.execute(f"SET SESSION MAX_EXECUTION_TIME = {timeout_seconds * 1000}")
 
     def introspect_schemas_sql(self) -> str:
         return (

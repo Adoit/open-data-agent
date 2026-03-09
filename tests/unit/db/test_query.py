@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from open_data_agent.config import Config
-from open_data_agent.db.dialect import SQLiteAdapter
+from open_data_agent.db.dialect import MySQLAdapter, PostgreSQLAdapter, SQLiteAdapter
 from open_data_agent.db.query import QueryEngine, QueryResult
 from open_data_agent.exceptions import SafetyError
 
@@ -349,3 +350,217 @@ class TestDiagnosticEngine:
         captured = capsys.readouterr()
         # Normal result → no stderr output
         assert captured.err == ""
+
+
+class TestServerTimeoutPath:
+    """Tests for the DB-level timeout path (PostgreSQL / MySQL adapters)."""
+
+    def _make_engine(self, adapter: object, conn: object) -> QueryEngine:
+        config = Config(row_limit=100, max_row_limit=1000, query_timeout_seconds=30)
+        return QueryEngine(adapter, conn, config=config)  # type: ignore[arg-type]
+
+    def test_postgres_adapter_supports_server_timeout(self) -> None:
+        assert PostgreSQLAdapter().supports_server_timeout is True
+
+    def test_mysql_adapter_supports_server_timeout(self) -> None:
+        assert MySQLAdapter().supports_server_timeout is True
+
+    def test_sqlite_adapter_does_not_support_server_timeout(self) -> None:
+        assert SQLiteAdapter().supports_server_timeout is False
+
+    def test_server_timeout_path_calls_set_statement_timeout(self) -> None:
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT", "WITH", "EXPLAIN", "SHOW", "TABLE"]
+        adapter.dangerous_patterns = []
+
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("id",), ("name",)]
+        mock_cursor.fetchall.return_value = [(1, "Alice")]
+
+        mock_conn = MagicMock()
+        mock_conn.execute.return_value = mock_cursor
+
+        engine = self._make_engine(adapter, mock_conn)
+        result = engine.execute("SELECT id, name FROM customers")
+
+        # Called twice: once to set the timeout, once to reset it to 0 after execution.
+        assert adapter.set_statement_timeout.call_count == 2
+        calls = adapter.set_statement_timeout.call_args_list
+        assert calls[0].args == (mock_conn, 30)  # set
+        assert calls[1].args == (mock_conn, 0)  # reset
+        assert result.error is None
+        assert result.columns == ["id", "name"]
+        assert result.row_count == 1
+
+    def test_server_timeout_path_surfaces_timeout_as_error(self) -> None:
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT", "WITH", "EXPLAIN", "SHOW", "TABLE"]
+        adapter.dangerous_patterns = []
+
+        # Simulate a psycopg3 QueryCanceled (pgcode 57014) from statement_timeout
+        timeout_exc = Exception("canceling statement due to statement timeout")
+        timeout_exc.pgcode = "57014"  # type: ignore[attr-defined]
+        mock_conn = MagicMock()
+        mock_conn.execute.side_effect = timeout_exc
+
+        engine = self._make_engine(adapter, mock_conn)
+        result = engine.execute("SELECT 1")
+
+        assert result.error is not None
+        assert "timed out" in result.error
+
+    def test_server_timeout_path_surfaces_non_timeout_exception_as_error(self) -> None:
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT", "WITH", "EXPLAIN", "SHOW", "TABLE"]
+        adapter.dangerous_patterns = []
+
+        mock_conn = MagicMock()
+        mock_conn.execute.side_effect = Exception("relation does not exist")
+
+        engine = self._make_engine(adapter, mock_conn)
+        result = engine.execute("SELECT 1")
+
+        assert result.error == "relation does not exist"
+
+    def test_thread_timeout_path_used_for_sqlite(
+        self, sqlite_db_with_data: sqlite3.Connection
+    ) -> None:
+        config = Config(row_limit=100, max_row_limit=1000, query_timeout_seconds=30)
+        engine = QueryEngine(SQLiteAdapter(), sqlite_db_with_data, config=config)
+        with patch.object(
+            engine, "_execute_with_thread_timeout", wraps=engine._execute_with_thread_timeout
+        ) as mock_thread:
+            engine.execute("SELECT 1")
+            mock_thread.assert_called_once()
+
+    def test_server_path_used_for_postgres_adapter(self) -> None:
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT"]
+        adapter.dangerous_patterns = []
+
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("one",)]
+        mock_cursor.fetchall.return_value = [(1,)]
+        mock_conn = MagicMock()
+        mock_conn.execute.return_value = mock_cursor
+
+        engine = self._make_engine(adapter, mock_conn)
+        with patch.object(
+            engine, "_execute_with_server_timeout", wraps=engine._execute_with_server_timeout
+        ) as mock_server:
+            engine.execute("SELECT 1")
+            mock_server.assert_called_once()
+
+    def test_mysql_set_statement_timeout_sql(self) -> None:
+        """MySQLAdapter.set_statement_timeout must emit the correct MySQL SQL."""
+        adapter = MySQLAdapter()
+        mock_conn = MagicMock()
+        adapter.set_statement_timeout(mock_conn, 30)
+        mock_conn.execute.assert_called_once_with("SET SESSION MAX_EXECUTION_TIME = 30000")
+
+    def test_mysql_set_statement_timeout_reset(self) -> None:
+        """MySQLAdapter.set_statement_timeout(conn, 0) must emit MAX_EXECUTION_TIME = 0."""
+        adapter = MySQLAdapter()
+        mock_conn = MagicMock()
+        adapter.set_statement_timeout(mock_conn, 0)
+        mock_conn.execute.assert_called_once_with("SET SESSION MAX_EXECUTION_TIME = 0")
+
+    def test_postgres_set_statement_timeout_sql(self) -> None:
+        """PostgreSQLAdapter.set_statement_timeout must emit the correct PostgreSQL SQL."""
+        adapter = PostgreSQLAdapter()
+        mock_conn = MagicMock()
+        adapter.set_statement_timeout(mock_conn, 30)
+        mock_conn.execute.assert_called_once_with("SET statement_timeout = 30000")
+
+    def test_postgres_set_statement_timeout_reset(self) -> None:
+        """PostgreSQLAdapter.set_statement_timeout(conn, 0) must disable the timeout."""
+        adapter = PostgreSQLAdapter()
+        mock_conn = MagicMock()
+        adapter.set_statement_timeout(mock_conn, 0)
+        mock_conn.execute.assert_called_once_with("SET statement_timeout = 0")
+
+    def test_server_timeout_path_resets_timeout_after_success(self) -> None:
+        """Timeout must be reset to 0 after a successful query (pooled connection safety)."""
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT"]
+        adapter.dangerous_patterns = []
+
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("one",)]
+        mock_cursor.fetchall.return_value = [(1,)]
+        mock_conn = MagicMock()
+        mock_conn.execute.return_value = mock_cursor
+
+        engine = self._make_engine(adapter, mock_conn)
+        engine.execute("SELECT 1")
+
+        # set_statement_timeout called twice: once to set, once to reset to 0
+        assert adapter.set_statement_timeout.call_count == 2
+        calls = adapter.set_statement_timeout.call_args_list
+        assert calls[0].args == (mock_conn, 30)  # set
+        assert calls[1].args == (mock_conn, 0)  # reset
+
+    def test_server_timeout_path_resets_timeout_after_error(self) -> None:
+        """Timeout must be reset to 0 even when the query raises an exception."""
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT"]
+        adapter.dangerous_patterns = []
+
+        mock_conn = MagicMock()
+        mock_conn.execute.side_effect = Exception("relation does not exist")
+
+        engine = self._make_engine(adapter, mock_conn)
+        result = engine.execute("SELECT 1")
+
+        assert result.error == "relation does not exist"
+        # set_statement_timeout called twice: once to set, once to reset to 0
+        assert adapter.set_statement_timeout.call_count == 2
+        calls = adapter.set_statement_timeout.call_args_list
+        assert calls[1].args == (mock_conn, 0)  # reset always happens
+
+    def test_is_timeout_exception_pgcode_57014(self) -> None:
+        """_is_timeout_exception must detect psycopg3 QueryCanceled via pgcode."""
+        exc = Exception("canceling statement due to statement timeout")
+        exc.pgcode = "57014"  # type: ignore[attr-defined]
+        assert QueryEngine._is_timeout_exception(exc) is True
+
+    def test_is_timeout_exception_mysql_errno_3024(self) -> None:
+        """_is_timeout_exception must detect MySQL ER_QUERY_TIMEOUT errno 3024."""
+        exc = Exception(
+            3024,
+            "Query execution was interrupted, maximum statement execution time exceeded",
+        )
+        assert QueryEngine._is_timeout_exception(exc) is True
+
+    def test_is_timeout_exception_false_for_unrelated_error(self) -> None:
+        """_is_timeout_exception must NOT match errors whose message contains 'timeout'."""
+        # A real false-positive risk: SSL timeout or lock timeout in message
+        exc = Exception("SSL connection timeout while connecting to host")
+        assert QueryEngine._is_timeout_exception(exc) is False
+
+    def test_set_statement_timeout_failure_does_not_mask_query_result(self) -> None:
+        """If set_statement_timeout raises, the query must still execute and return results."""
+        adapter = MagicMock(spec=PostgreSQLAdapter)
+        adapter.supports_server_timeout = True
+        adapter.safe_prefixes = ["SELECT"]
+        adapter.dangerous_patterns = []
+        adapter.set_statement_timeout.side_effect = [Exception("permission denied"), None]
+
+        mock_cursor = MagicMock()
+        mock_cursor.description = [("one",)]
+        mock_cursor.fetchall.return_value = [(42,)]
+        mock_conn = MagicMock()
+        mock_conn.execute.return_value = mock_cursor
+
+        engine = self._make_engine(adapter, mock_conn)
+        result = engine.execute("SELECT 42")
+
+        # Query still ran and returned data despite timeout config failure
+        assert result.error is None
+        assert result.rows == [(42,)]
