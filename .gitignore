@@ -46,3 +46,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Sample database files (downloaded at runtime by setup scripts)
+docker/northwind/northwind.sql
+
+# User-created memory entries (runtime data, not committed)
+memory/*.md

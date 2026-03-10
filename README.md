@@ -183,6 +183,15 @@ strict_mode: false         # if true: block queries when docs are stale
                            # equivalent to passing --strict on every oda query call
 ```
 
+### Testing with Sample Data
+
+A ready-to-run guide using the Northwind database is available at [`docs/testing-with-northwind.md`](docs/testing-with-northwind.md). It covers spinning up a local PostgreSQL container, registering the connection, generating schema docs, and running sample queries that exercise every major `oda` feature.
+
+```bash
+# One command to get started:
+bash scripts/setup-northwind.sh
+```
+
 ### Development
 
 ```bash
