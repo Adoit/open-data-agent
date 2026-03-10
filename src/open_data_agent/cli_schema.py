@@ -25,8 +25,8 @@ console = Console()
 err_console = Console(stderr=True)
 
 
-def _get_inspector() -> tuple[SchemaInspector, str, Any]:
-    """Return (inspector, active_name, conn) or raise SystemExit."""
+def _get_inspector() -> tuple[SchemaInspector, str, Any, str]:
+    """Return (inspector, active_name, conn, default_schema) or raise SystemExit."""
     mgr = ConnectionManager()
     active = mgr.get_active_connection()
     if active is None:
@@ -40,6 +40,7 @@ def _get_inspector() -> tuple[SchemaInspector, str, Any]:
 
     conn: Any = None
     adapter: DialectAdapter
+    default_schema: str
     try:
         if db_type == "sqlite":
             import sqlite3
@@ -47,6 +48,7 @@ def _get_inspector() -> tuple[SchemaInspector, str, Any]:
             conn = sqlite3.connect(params["database"], check_same_thread=False)
             conn.row_factory = sqlite3.Row
             adapter = SQLiteAdapter()
+            default_schema = "main"
         elif db_type == "postgresql":
             import psycopg
 
@@ -59,6 +61,7 @@ def _get_inspector() -> tuple[SchemaInspector, str, Any]:
                 autocommit=True,
             )
             adapter = PostgreSQLAdapter()
+            default_schema = "public"
         elif db_type == "mysql":
             import pymysql
 
@@ -70,11 +73,12 @@ def _get_inspector() -> tuple[SchemaInspector, str, Any]:
                 password=params["password"],
             )
             adapter = MySQLAdapter()
+            default_schema = params["database"]
         else:
             err_console.print(f"[red]✗[/red] Unsupported db_type: {db_type}")
             raise SystemExit(1)
 
-        return SchemaInspector(adapter, conn), active, conn
+        return SchemaInspector(adapter, conn), active, conn, default_schema
     except SystemExit:
         if conn is not None:
             conn.close()
@@ -85,7 +89,7 @@ def _get_inspector() -> tuple[SchemaInspector, str, Any]:
         raise
 
 
-def _parse_table_arg(table_arg: str, default_schema: str = "main") -> tuple[str, str]:
+def _parse_table_arg(table_arg: str, default_schema: str) -> tuple[str, str]:
     """Parse 'schema.table' or 'table' into (schema, table)."""
     if "." in table_arg:
         parts = table_arg.split(".", 1)
@@ -98,7 +102,7 @@ def schemas() -> None:
     """List all schemas in the active database."""
     conn = None
     try:
-        inspector, active, conn = _get_inspector()
+        inspector, active, conn, _default_schema = _get_inspector()
     except SystemExit:
         raise
 
@@ -118,14 +122,16 @@ def schemas() -> None:
 
 
 @click.command(name="tables")
-@click.argument("schema", default="main")
-def tables(schema: str) -> None:
+@click.argument("schema", default=None, required=False)
+def tables(schema: str | None) -> None:
     """List all tables in the given schema of the active database."""
     conn = None
     try:
-        inspector, active, conn = _get_inspector()
+        inspector, active, conn, default_schema = _get_inspector()
     except SystemExit:
         raise
+    if schema is None:
+        schema = default_schema
 
     try:
         table_list = inspector.get_tables(schema)
@@ -150,12 +156,12 @@ def describe(table: str) -> None:
     """Show column definitions for TABLE (schema.table or table)."""
     conn = None
     try:
-        inspector, _, conn = _get_inspector()
+        inspector, _, conn, default_schema = _get_inspector()
     except SystemExit:
         raise
 
     try:
-        schema_name, table_name = _parse_table_arg(table)
+        schema_name, table_name = _parse_table_arg(table, default_schema)
         cols = inspector.get_columns(schema_name, table_name)
         t = Table(title=f"Columns: {table}")
         t.add_column("Name", style="bold cyan")
@@ -194,12 +200,12 @@ def sample(table: str, n: int) -> None:
 
     conn = None
     try:
-        inspector, _, conn = _get_inspector()
+        inspector, _, conn, default_schema = _get_inspector()
     except SystemExit:
         raise
 
     try:
-        schema_name, table_name = _parse_table_arg(table)
+        schema_name, table_name = _parse_table_arg(table, default_schema)
         result = inspector.get_sample(schema_name, table_name, n=n)
         t = Table(title=f"Sample: {table} (up to {n} rows)")
         for col in result.columns:
@@ -221,12 +227,12 @@ def profile(table: str) -> None:
     """Show column statistics for TABLE (schema.table or table)."""
     conn = None
     try:
-        inspector, _, conn = _get_inspector()
+        inspector, _, conn, default_schema = _get_inspector()
     except SystemExit:
         raise
 
     try:
-        schema_name, table_name = _parse_table_arg(table)
+        schema_name, table_name = _parse_table_arg(table, default_schema)
         from open_data_agent.config import get_config
 
         prof = inspector.get_profile(

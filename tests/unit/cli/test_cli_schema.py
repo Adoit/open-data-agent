@@ -64,6 +64,43 @@ class TestOdaTables:
         assert result.exit_code == 0
         assert "customers" in result.output
 
+    def test_no_argument_defaults_to_main_for_sqlite(self, tmp_path: Path) -> None:
+        """oda tables with no argument should use 'main' as the default schema for SQLite."""
+        db_path = _setup_db(tmp_path)
+        runner = CliRunner()
+        with patch("open_data_agent.cli_schema.ConnectionManager") as mock_mgr:
+            mock_mgr.return_value.get_active_connection.return_value = "test"
+            mock_mgr.return_value.get_connection.return_value = _make_params(db_path)
+            result = runner.invoke(cli, ["tables"])
+        assert result.exit_code == 0
+        assert "customers" in result.output
+        assert "main" in result.output
+
+    def test_no_argument_defaults_to_public_for_postgresql(self, tmp_path: Path) -> None:
+        """oda tables with no argument should use 'public' as the default schema for PostgreSQL."""
+        runner = CliRunner()
+        pg_params = {
+            "db_type": "postgresql",
+            "host": "localhost",
+            "port": 5432,
+            "database": "testdb",
+            "username": "user",
+            "password": "pass",
+        }
+        mock_conn = __import__("unittest.mock", fromlist=["MagicMock"]).MagicMock()
+        mock_conn.execute.return_value.fetchall.return_value = [("customers",)]
+        with (
+            patch("open_data_agent.cli_schema.ConnectionManager") as mock_mgr,
+            patch("psycopg.connect", return_value=mock_conn),
+        ):
+            mock_mgr.return_value.get_active_connection.return_value = "pgtest"
+            mock_mgr.return_value.get_connection.return_value = pg_params
+            result = runner.invoke(cli, ["tables"])
+        assert result.exit_code == 0
+        # 'public' appears in the table title; Rich may wrap it so check for the substring
+        assert "publ" in result.output  # 'public' schema confirmed in title
+        assert "customers" in result.output
+
     def test_exits_1_when_no_active_connection(self) -> None:
         runner = CliRunner()
         with patch("open_data_agent.cli_schema.ConnectionManager") as mock_mgr:
