@@ -24,6 +24,7 @@ coverage.xml
 docs/data-catalog/
 history/
 .opencode/rules/data-agent.md
+.cursor/rules/data-agent.mdc
 evals/results/
 
 # BMAD framework installation (tool infrastructure, not project code)

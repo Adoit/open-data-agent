@@ -64,6 +64,7 @@ def init() -> None:
         r"  2. Activate it:          oda connect <name>" + "\n"
         "  3. Generate schema docs: oda docs generate\n"
         '  4. Start querying!       oda query "SELECT ..."\n'
-        "\nOpenCode users: rules file will be at .opencode/rules/data-agent.md\n"
-        r"after you run 'oda connect <name>'"
+        "\nIDE agent rules are generated after you run 'oda connect <name>':\n"
+        "  - Cursor:   .cursor/rules/data-agent.mdc\n"
+        "  - OpenCode: .opencode/rules/data-agent.md"
     )
