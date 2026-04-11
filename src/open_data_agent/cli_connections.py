@@ -196,6 +196,7 @@ def connect(name: str) -> None:
     console.print(f"[green]✓[/green] Connected to {name} ({db_type} @ {host}/{database})")
 
     _render_opencode_rules(name, params)
+    _render_cursor_rules(name, params)
 
     from pathlib import Path
 
@@ -246,3 +247,43 @@ def _render_opencode_rules(name: str, params: dict[str, object]) -> None:
     rules_file.write_text(rendered)
 
     console.print(f"[green]✓[/green] OpenCode rules written to {rules_file}")
+
+
+def _render_cursor_rules(name: str, params: dict[str, object]) -> None:
+    """Render the Cursor IDE rules file from the same template with .mdc frontmatter."""
+    import importlib.resources
+    from datetime import datetime
+    from pathlib import Path
+
+    template_content: str | None = None
+
+    if hasattr(importlib.resources, "files"):
+        try:
+            ref = importlib.resources.files("open_data_agent") / "templates" / "data-agent.md.tmpl"
+            template_content = ref.read_text(encoding="utf-8")
+        except (FileNotFoundError, OSError, TypeError):
+            pass
+
+    if template_content is None:
+        return
+
+    rendered = template_content.replace("{{connection_name}}", str(name))
+    rendered = rendered.replace("{{db_type}}", str(params.get("db_type", "")))
+    rendered = rendered.replace("{{db_host}}", str(params.get("host", "")))
+    rendered = rendered.replace("{{db_name}}", str(params.get("database", "")))
+    rendered = rendered.replace("{{generated_at}}", datetime.now(UTC).isoformat(timespec="seconds"))
+
+    frontmatter = (
+        "---\n"
+        "description: Data agent rules — active DB connection context, "
+        "ODA CLI commands, and self-healing guidance\n"
+        "alwaysApply: true\n"
+        "---\n\n"
+    )
+
+    rules_dir = Path(".cursor") / "rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    rules_file = rules_dir / "data-agent.mdc"
+    rules_file.write_text(frontmatter + rendered)
+
+    console.print(f"[green]✓[/green] Cursor rules written to {rules_file}")
