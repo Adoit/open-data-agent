@@ -47,7 +47,7 @@ strict = true
 
 [dependency-groups]
 dev = [
-    "pytest==9.0.2",
+    "pytest==9.0.3",
     "pytest-cov>=7.0.0",
     "ruff>=0.15.5",
     "mypy>=1.10",
